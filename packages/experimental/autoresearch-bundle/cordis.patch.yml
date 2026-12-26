@@ -1,0 +1,3 @@
+- insert:
+    - id: autoresearch
+      name: '@muou000/dsh-autoresearch'

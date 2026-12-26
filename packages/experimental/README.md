@@ -43,6 +43,8 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`session-auto-resume`](session-auto-resume/README.md) | Optional resumption of the Sessions a Host restart interrupted, with a Web recovery card | `ctx.sessionAutoResume` |
 | [`terminal-bundle`](terminal-bundle/README.md) | Optional global persistent terminal tools | — |
 | [`badge-skill-bundle`](badge-skill-bundle/README.md) | Optional powered-by-dsh badge skill | — |
+| [`autoresearch`](autoresearch/README.md) | Autonomous metric-driven experiment loop, tools, guardrails, commands, skills, and RSI seams | `ctx.autoresearch` |
+| [`autoresearch-bundle`](autoresearch-bundle/README.md) | Optional autonomous experiment loop bundle | — |
 | [`session-titles-bundle`](session-titles-bundle/README.md) | Optional titles following human prompts in a conversation | — |
 | [`hook-protocol`](hook-protocol/README.md) | Hook bridge wire types and durable events | — |
 | [`hooks-claude-code`](hooks-claude-code/README.md) | Claude Code hook bridge | — |

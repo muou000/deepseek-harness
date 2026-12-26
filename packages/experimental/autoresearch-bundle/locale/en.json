@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Autoresearch",
+    "description": "Autonomous metric-driven experiment loop with guardrails, dashboards, and RSI extension seams.",
+    "detail": "docs/DETAIL.md"
+  }
+}

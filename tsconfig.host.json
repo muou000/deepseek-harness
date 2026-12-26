@@ -92,6 +92,8 @@
     { "path": "./packages/experimental/session-search" },
     { "path": "./packages/experimental/terminal-bundle" },
     { "path": "./packages/experimental/badge-skill-bundle" },
+    { "path": "./packages/experimental/autoresearch" },
+    { "path": "./packages/experimental/autoresearch-bundle" },
     { "path": "./packages/experimental/session-titles-bundle" },
     { "path": "./packages/experimental/translator" },
     { "path": "./packages/client/product-analytics/tsconfig.host.json" },
