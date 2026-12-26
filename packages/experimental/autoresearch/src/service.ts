@@ -8,8 +8,10 @@ import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-experimental-worktree'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { DashboardServerManager } from './dashboard-server.ts'
 import { renderDashboard } from './dashboard.ts'
@@ -33,6 +35,17 @@ import {
   runAfterHook,
   runBeforeHook,
 } from './runner.ts'
+import {
+  createNativeWorktree,
+  createWorktreeGitIsolation,
+  findPoolWorktree,
+  formatWorktreeRef,
+  generateWorktreeName,
+  inspectWorktree,
+  syncAutoScaffold,
+  validateRelativePoolDirectory,
+  validateWorktreeName,
+} from './worktree.ts'
 import type {
   Asi,
   AutoresearchEvaluator,
@@ -47,6 +60,9 @@ import type {
   MetricConstraint,
   RunStatus,
   SessionState,
+  WorktreeExitResult,
+  WorktreeInfo,
+  WorktreeSessionResult,
 } from './types.ts'
 import { validateLedger } from './validate.ts'
 
@@ -83,6 +99,12 @@ export interface Config {
   autoContinue?: boolean
   /** Maximum consecutive automatic continuations per user prompt. */
   maxAutoContinuations?: number
+  /** Default workspace isolation mode for new experiment segments. */
+  defaultIsolationMode?: IsolationMode
+  /** Relative worktree pool directory used by the native `git worktree` fallback. */
+  worktreeDirectory?: string
+  /** Prefix for automatically generated worktree branch and directory names. */
+  worktreeNamePrefix?: string
 }
 
 /** Schemastery schema for {@link Config}. */
@@ -96,6 +118,9 @@ export const Config: z<Config> = z.object({
   plateauMinImprovement: z.number().min(0).default(0.01),
   autoContinue: z.boolean().default(true),
   maxAutoContinuations: z.number().step(1).min(0).default(20),
+  defaultIsolationMode: z.union([z.const('worktree'), z.const('in-place')]).default('worktree'),
+  worktreeDirectory: z.string().default('.agents/worktrees'),
+  worktreeNamePrefix: z.string().default('autoresearch-'),
 })
 
 /** Validated, fully materialized plugin configuration. */
@@ -109,6 +134,9 @@ export interface ResolvedConfig {
   readonly plateauMinImprovement: number
   readonly autoContinue: boolean
   readonly maxAutoContinuations: number
+  readonly defaultIsolationMode: IsolationMode
+  readonly worktreeDirectory: string
+  readonly worktreeNamePrefix: string
 }
 
 /**
@@ -117,6 +145,15 @@ export interface ResolvedConfig {
  * @returns resolved configuration object.
  */
 export function resolveConfig(config: Config = {}): ResolvedConfig {
+  const worktreeDirectory = validateRelativePoolDirectory(config.worktreeDirectory ?? '.agents/worktrees')
+  const worktreeNamePrefix = config.worktreeNamePrefix ?? 'autoresearch-'
+  if (worktreeNamePrefix.startsWith('-')) {
+    throw new AutoresearchError(
+      `worktreeNamePrefix "${worktreeNamePrefix}" must not start with "-"`,
+      'AUTORESEARCH_INVALID_ARGS',
+    )
+  }
+  validateWorktreeName(`${worktreeNamePrefix}name`)
   return {
     maxIterations: config.maxIterations ?? 20,
     consecutiveFailures: config.consecutiveFailures ?? 3,
@@ -127,6 +164,9 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     plateauMinImprovement: config.plateauMinImprovement ?? 0.01,
     autoContinue: config.autoContinue ?? true,
     maxAutoContinuations: config.maxAutoContinuations ?? 20,
+    defaultIsolationMode: config.defaultIsolationMode ?? 'worktree',
+    worktreeDirectory,
+    worktreeNamePrefix,
   }
 }
 
@@ -138,6 +178,9 @@ export interface InitExperimentInput {
   direction?: Direction | undefined
   isolationMode?: IsolationMode | undefined
   evaluator?: string | undefined
+  worktreeName?: string | undefined
+  worktreeFrom?: string | undefined
+  signal?: AbortSignal | undefined
 }
 
 /** Arguments for {@link AutoresearchService.runExperiment}. */
@@ -183,46 +226,76 @@ export class AutoresearchService extends Service {
   private readonly isolations = new Map<string, AutoresearchWorkspaceIsolation>()
   private readonly armedSessions = new Set<SessionId>()
   private readonly defaultEvaluatorId = 'shell-script'
-  private readonly defaultIsolationId = 'in-place'
+  private worktreeRuntime: Context['worktrees'] | undefined
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'autoresearch')
     this.resolvedConfig = resolveConfig(config)
     this.evaluators.set(this.defaultEvaluatorId, createShellScriptEvaluator())
-    this.isolations.set(this.defaultIsolationId, createInPlaceGitIsolation())
+    this.isolations.set('in-place', createInPlaceGitIsolation())
+    this.isolations.set('worktree', createWorktreeGitIsolation())
+    ctx.inject(['worktrees'], (wtCtx) => {
+      wtCtx.effect(() => {
+        const runtime = wtCtx.worktrees
+        this.worktreeRuntime = runtime
+        return () => {
+          if (this.worktreeRuntime === runtime) {
+            this.worktreeRuntime = undefined
+          }
+        }
+      }, 'autoresearch: attach optional worktrees service')
+    })
     ctx.effect(() => () => this.dashboards.closeAll(), 'autoresearch: close dashboard servers')
   }
 
   /**
+   * Check whether the optional `@deepseek-ai/dsh-experimental-worktree` runtime is attached.
+   * @returns `true` when `ctx.worktrees` is active.
+   */
+  hasWorktreeRuntime(): boolean {
+    return this.worktreeRuntime !== undefined
+  }
+
+  /**
    * Register a custom benchmark evaluator provider as a reversible Cordis effect.
+   * Restores any previous provider with the same `id` on disposal.
    * @param evaluator - evaluator implementation with a unique `id`.
    * @returns disposer removing this evaluator.
    */
   registerEvaluator(evaluator: AutoresearchEvaluator): () => void {
-    return this.ctx.effect(() => {
+    const dispose = this.ctx.effect(() => {
+      const previous = this.evaluators.get(evaluator.id)
       this.evaluators.set(evaluator.id, evaluator)
       return () => {
-        if (this.evaluators.get(evaluator.id) === evaluator) {
-          this.evaluators.delete(evaluator.id)
-        }
+        if (this.evaluators.get(evaluator.id) !== evaluator) return
+        if (previous !== undefined) this.evaluators.set(evaluator.id, previous)
+        else this.evaluators.delete(evaluator.id)
       }
     }, `autoresearch: evaluator ${evaluator.id}`)
+    return () => {
+      void dispose()
+    }
   }
 
   /**
    * Register a custom workspace isolation provider as a reversible Cordis effect.
+   * Restores any previous provider with the same `id` on disposal.
    * @param isolation - isolation implementation with a unique `id`.
    * @returns disposer removing this isolation provider.
    */
   registerIsolation(isolation: AutoresearchWorkspaceIsolation): () => void {
-    return this.ctx.effect(() => {
+    const dispose = this.ctx.effect(() => {
+      const previous = this.isolations.get(isolation.id)
       this.isolations.set(isolation.id, isolation)
       return () => {
-        if (this.isolations.get(isolation.id) === isolation) {
-          this.isolations.delete(isolation.id)
-        }
+        if (this.isolations.get(isolation.id) !== isolation) return
+        if (previous !== undefined) this.isolations.set(isolation.id, previous)
+        else this.isolations.delete(isolation.id)
       }
     }, `autoresearch: isolation ${isolation.id}`)
+    return () => {
+      void dispose()
+    }
   }
 
   /**
@@ -241,18 +314,239 @@ export class AutoresearchService extends Service {
   }
 
   /**
+   * Resolve the effective isolation mode using precedence:
+   * explicit argument > `.auto/config.json` `isolationMode` > plugin `defaultIsolationMode`.
+   * @param projectCwd - project root holding `.auto/config.json`.
+   * @param explicit - optional caller override.
+   * @returns effective {@link IsolationMode}.
+   */
+  resolveIsolationMode(projectCwd: string, explicit?: IsolationMode | null): IsolationMode {
+    if (explicit === 'in-place' || explicit === 'worktree') return explicit
+    const configured = readSessionConfig(projectCwd).isolationMode
+    if (configured === 'in-place' || configured === 'worktree') return configured
+    return this.resolvedConfig.defaultIsolationMode
+  }
+
+  /**
    * Resolve the active workspace isolation provider for a segment config.
    * @param id - optional isolation id (`in-place` or `worktree`).
-   * @returns matching isolation provider, defaulting to `in-place`.
+   * @returns matching isolation provider, defaulting to `resolvedConfig.defaultIsolationMode`.
    */
   getIsolation(id?: string | null): AutoresearchWorkspaceIsolation {
-    const key = id ?? this.defaultIsolationId
+    const key = id ?? this.resolvedConfig.defaultIsolationMode
     const found = this.isolations.get(key)
     if (found !== undefined) return found
     throw new AutoresearchError(
       `workspace isolation provider "${key}" is not registered`,
       'AUTORESEARCH_UNAVAILABLE',
     )
+  }
+
+  /**
+   * Inspect the Git worktree status for `projectCwd`'s effective research directory.
+   * @param projectCwd - Session project directory.
+   * @returns worktree snapshot, or `null` when not inside a Git repository.
+   */
+  getWorktreeInfo(projectCwd: string): WorktreeInfo | null {
+    return inspectWorktree(this.resolveWorkDir(projectCwd))
+  }
+
+  /**
+   * Ensure `agent` works inside an isolated linked Git worktree, delegating to
+   * `ctx.worktrees` when mounted and falling back to native `git worktree` otherwise.
+   * Synchronizes missing `.auto/` scaffolding from the source checkout into the worktree.
+   * @param agent - live Agent owning the Session.
+   * @param options - optional worktree name, base revision, goal hint, and abort signal.
+   * @returns resulting linked worktree metadata and synced `.auto/` file paths.
+   */
+  async ensureWorktree(
+    agent: Agent,
+    options: { name?: string | undefined; from?: string | undefined; hint?: string | undefined; signal?: AbortSignal | undefined } = {},
+  ): Promise<WorktreeSessionResult> {
+    const currentCwd = this.resolveProjectDir(agent)
+    const info = inspectWorktree(currentCwd)
+    if (info === null) {
+      throw new AutoresearchError(
+        'research directory is not a git repository; run git init there first',
+        'AUTORESEARCH_NOT_GIT_REPO',
+      )
+    }
+
+    const explicitName = options.name?.trim() ? options.name.trim() : undefined
+    const explicitFrom = options.from?.trim() ? options.from.trim() : undefined
+    if (info.isLinkedWorktree && explicitName === undefined && explicitFrom === undefined) {
+      return {
+        path: info.path,
+        branch: info.branch,
+        repositoryRoot: info.repositoryRoot,
+        created: false,
+        backend: 'existing',
+        syncedFiles: [],
+      }
+    }
+
+    const name = explicitName !== undefined
+      ? validateWorktreeName(explicitName, info.path)
+      : generateWorktreeName(this.resolvedConfig.worktreeNamePrefix, options.hint)
+    const sourceWorkCwd = this.resolveWorkDir(currentCwd)
+
+    if (this.worktreeRuntime !== undefined) {
+      if (explicitName !== undefined && explicitFrom === undefined) {
+        try {
+          const entered = await this.worktreeRuntime.enter(agent, { name }, options.signal)
+          const syncedFiles = syncAutoScaffold(sourceWorkCwd, entered.path)
+          return {
+            path: entered.path,
+            branch: entered.branch ?? '',
+            repositoryRoot: entered.repositoryRoot,
+            created: false,
+            backend: 'dsh-worktree',
+            syncedFiles,
+          }
+        } catch (err: unknown) {
+          if (!(err instanceof HarnessError && err.code === 'WORKTREE_NOT_FOUND')) {
+            throw err
+          }
+        }
+      }
+      const created = await this.worktreeRuntime.create(
+        agent,
+        { name, ...explicitFrom !== undefined ? { from: explicitFrom } : {} },
+        options.signal,
+      )
+      const syncedFiles = syncAutoScaffold(sourceWorkCwd, created.path)
+      return {
+        path: created.path,
+        branch: created.branch,
+        baseCommit: created.baseCommit,
+        repositoryRoot: created.repositoryRoot,
+        created: true,
+        backend: 'dsh-worktree',
+        syncedFiles,
+      }
+    }
+
+    if (typeof this.ctx.workingDirectory.set !== 'function') {
+      throw new AutoresearchError(
+        'workingDirectory.set is unavailable; mount @deepseek-ai/dsh-working-directory or @deepseek-ai/dsh-experimental-worktree to switch worktrees',
+        'AUTORESEARCH_UNAVAILABLE',
+      )
+    }
+
+    if (explicitName !== undefined && explicitFrom === undefined) {
+      const existing = findPoolWorktree(info.path, this.resolvedConfig.worktreeDirectory, name)
+      if (existing !== null) {
+        await this.ctx.workingDirectory.set(agent, existing.path, options.signal)
+        const syncedFiles = syncAutoScaffold(sourceWorkCwd, existing.path)
+        return {
+          path: existing.path,
+          branch: existing.branch,
+          repositoryRoot: existing.repositoryRoot,
+          created: false,
+          backend: 'git-worktree',
+          syncedFiles,
+        }
+      }
+    }
+
+    const created = createNativeWorktree(info.path, {
+      poolDir: this.resolvedConfig.worktreeDirectory,
+      name,
+      from: explicitFrom,
+    })
+    await this.ctx.workingDirectory.set(agent, created.path, options.signal)
+    const syncedFiles = syncAutoScaffold(sourceWorkCwd, created.path)
+    return {
+      path: created.path,
+      branch: created.branch,
+      baseCommit: created.baseCommit,
+      repositoryRoot: created.repositoryRoot,
+      created: true,
+      backend: 'git-worktree',
+      syncedFiles,
+    }
+  }
+
+  /**
+   * Leave the current linked Git worktree and return `agent` to its source checkout.
+   * Delegates to `ctx.worktrees.exit` when available and falls back to native inspection otherwise.
+   * @param agent - live Agent currently inside a linked worktree.
+   * @param signal - optional abort signal.
+   * @returns metadata for the exited worktree and the checkout returned to.
+   */
+  async exitWorktree(agent: Agent, signal?: AbortSignal): Promise<WorktreeExitResult> {
+    if (this.worktreeRuntime !== undefined) {
+      try {
+        const left = await this.worktreeRuntime.exit(agent, signal)
+        return {
+          path: left.path,
+          branch: left.branch ?? '',
+          repositoryRoot: left.repositoryRoot,
+          backend: 'dsh-worktree',
+        }
+      } catch (err: unknown) {
+        if (!(err instanceof HarnessError && err.code === 'WORKTREE_NOT_ENTERED')) {
+          throw err
+        }
+      }
+    }
+    const info = inspectWorktree(this.resolveProjectDir(agent))
+    if (info === null || !info.isLinkedWorktree) {
+      throw new AutoresearchError(
+        'current working directory is not inside a linked Git worktree',
+        'AUTORESEARCH_WORKTREE_FAILED',
+      )
+    }
+    if (typeof this.ctx.workingDirectory.set !== 'function') {
+      throw new AutoresearchError(
+        'workingDirectory.set is unavailable; cannot leave the worktree',
+        'AUTORESEARCH_UNAVAILABLE',
+      )
+    }
+    await this.ctx.workingDirectory.set(agent, info.repositoryRoot, signal)
+    return {
+      path: info.path,
+      branch: info.branch,
+      repositoryRoot: info.repositoryRoot,
+      backend: 'git-worktree',
+    }
+  }
+
+  /**
+   * Initialize an experiment segment for `agent`, creating or entering a linked
+   * Git worktree automatically when effective isolation mode is `worktree`.
+   * @param agent - live Agent owning the Session.
+   * @param input - segment configuration and optional worktree parameters.
+   * @returns initialization receipt including worktree metadata when isolated.
+   */
+  async initExperimentForAgent(agent: Agent, input: InitExperimentInput): Promise<Record<string, unknown>> {
+    const initialProjectCwd = this.resolveProjectDir(agent)
+    const effectiveIsolation = this.resolveIsolationMode(initialProjectCwd, input.isolationMode)
+    let worktreeResult: WorktreeSessionResult | undefined
+    if (effectiveIsolation === 'worktree') {
+      const currentInfo = inspectWorktree(this.resolveWorkDir(initialProjectCwd))
+      const wantsSpecific = Boolean(input.worktreeName?.trim() || input.worktreeFrom?.trim())
+      if (currentInfo === null || !currentInfo.isLinkedWorktree || wantsSpecific) {
+        worktreeResult = await this.ensureWorktree(agent, {
+          name: input.worktreeName,
+          from: input.worktreeFrom,
+          hint: input.name,
+          signal: input.signal,
+        })
+      }
+    }
+    const projectCwd = this.resolveProjectDir(agent)
+    const receipt = this.initExperiment(projectCwd, {
+      ...input,
+      isolationMode: effectiveIsolation,
+    })
+    if (worktreeResult !== undefined) {
+      return {
+        ...receipt,
+        worktree_details: worktreeResult,
+      }
+    }
+    return receipt
   }
 
   /**
@@ -358,14 +652,19 @@ export class AutoresearchService extends Service {
       throw new AutoresearchError('metric_name is required', 'AUTORESEARCH_INVALID_ARGS')
     }
     const direction: Direction = input.direction ?? 'lower'
-    if (direction !== 'lower' && direction !== 'higher') {
-      throw new AutoresearchError('direction must be lower or higher', 'AUTORESEARCH_INVALID_ARGS')
-    }
-    const isolation = this.getIsolation(input.isolationMode)
+    const isolationMode = this.resolveIsolationMode(projectCwd, input.isolationMode)
+    const isolation = this.getIsolation(isolationMode)
     if (!isolation.isGitRepo(workCwd)) {
       throw new AutoresearchError(
         'research directory is not a git repository; run git init there (or set workingDir in .auto/config.json to a repo) first',
         'AUTORESEARCH_NOT_GIT_REPO',
+      )
+    }
+    const wtInfo = isolation.inspectWorktree?.(workCwd) ?? inspectWorktree(workCwd)
+    if (isolationMode === 'worktree' && wtInfo?.isLinkedWorktree === false) {
+      throw new AutoresearchError(
+        `cannot initialize segment in main checkout "${workCwd}" while isolation_mode is "worktree"; enter a linked worktree with /autoresearch worktree or pass isolation_mode: "in-place"`,
+        'AUTORESEARCH_WORKTREE_REQUIRED',
       )
     }
     if (input.evaluator !== undefined) {
@@ -383,7 +682,7 @@ export class AutoresearchService extends Service {
       direction,
       createdAt: new Date().toISOString(),
       ...input.metricUnit !== undefined && input.metricUnit.length > 0 ? { metricUnit: input.metricUnit } : {},
-      ...input.isolationMode !== undefined ? { isolationMode: input.isolationMode } : {},
+      isolationMode,
       ...input.evaluator !== undefined ? { evaluator: input.evaluator } : {},
     }
     appendLedgerEntry(workCwd, configEntry)
@@ -393,13 +692,20 @@ export class AutoresearchService extends Service {
     })
     this.dashboards.broadcast(workCwd)
     const branch = isolation.currentBranch(workCwd)
-    const branchNote = branch && branch.startsWith('autoresearch/')
+    const onDedicatedBranch = wtInfo?.isLinkedWorktree === true
+      || branch.startsWith('autoresearch/')
+      || branch.startsWith(this.resolvedConfig.worktreeNamePrefix)
+    const branchNote = onDedicatedBranch
       ? ''
       : `\nnote: on branch "${branch || 'detached'}"; consider a dedicated branch (git checkout -b autoresearch/<tag>)`
+    const worktreeRef = wtInfo?.isLinkedWorktree ? formatWorktreeRef(wtInfo.path, wtInfo.repositoryRoot) : undefined
     return {
       ok: true,
       segment,
-      message: `experiment session "${name}" initialized (segment ${segment}). metric=${metricName} direction=${direction}${branchNote}`,
+      isolation_mode: isolationMode,
+      ...worktreeRef !== undefined ? { worktree: worktreeRef } : {},
+      ...wtInfo?.isLinkedWorktree && branch ? { branch } : {},
+      message: `experiment session "${name}" initialized (segment ${segment}, isolation=${isolationMode}). metric=${metricName} direction=${direction}${branchNote}`,
     }
   }
 
@@ -420,7 +726,15 @@ export class AutoresearchService extends Service {
         'AUTORESEARCH_ITERATION_CAP',
       )
     }
-    const isolation = this.getIsolation(state.config?.isolationMode)
+    const isolationMode = state.config?.isolationMode ?? this.resolveIsolationMode(projectCwd)
+    const isolation = this.getIsolation(isolationMode)
+    const wtInfo = isolation.inspectWorktree?.(workCwd) ?? inspectWorktree(workCwd)
+    if (state.config?.isolationMode === 'worktree' && wtInfo?.isLinkedWorktree === false) {
+      throw new AutoresearchError(
+        `refusing to run experiment in main checkout "${workCwd}" while segment isolation_mode is "worktree"; enter a linked worktree with /autoresearch worktree`,
+        'AUTORESEARCH_WORKTREE_REQUIRED',
+      )
+    }
     const lastRun = state.lastRun
     if (lastRun && lastRun.status === 'crash' && isolation.isDirty(workCwd)) {
       throw new AutoresearchError(
@@ -464,6 +778,7 @@ export class AutoresearchService extends Service {
 
     patchSessionConfig(projectCwd, { pendingChecksFailed: evalResult.checks.failed === true })
 
+    const worktreeRef = wtInfo?.isLinkedWorktree ? formatWorktreeRef(wtInfo.path, wtInfo.repositoryRoot) : undefined
     return {
       ok: true,
       repeat,
@@ -484,6 +799,8 @@ export class AutoresearchService extends Service {
         : { ran: false },
       output_tail: evalResult.output_tail,
       log_file: evalResult.log_file,
+      ...worktreeRef !== undefined ? { worktree: worktreeRef } : {},
+      ...wtInfo?.isLinkedWorktree && wtInfo.branch ? { branch: wtInfo.branch } : {},
       ...before ? { before_steer: before.steer } : {},
       ...driftWarn ? { benchmark_drift: true, warning: driftWarn } : {},
       ...evalResult.metric != null && state.config
@@ -510,7 +827,7 @@ export class AutoresearchService extends Service {
     }
 
     const status = input.status
-    const metric = input.metric != null ? Number(input.metric) : null
+    const metric = input.metric ?? null
     if ((metric === null || !Number.isFinite(metric)) && status !== 'crash') {
       throw new AutoresearchError(
         'metric must be a finite number (or use status=crash)',
@@ -529,7 +846,7 @@ export class AutoresearchService extends Service {
     }
 
     const constraints = Array.isArray(input.constraints)
-      ? input.constraints.filter(c => typeof c.name === 'string' && Number(c.maxPct) > 0)
+      ? input.constraints.filter(c => typeof c.name === 'string' && c.maxPct > 0)
       : []
     const constraintResults: ConstraintResult[] = []
     if (status === 'keep' && constraints.length > 0) {
@@ -537,7 +854,7 @@ export class AutoresearchService extends Service {
       for (const c of constraints) {
         const value = input.metrics?.[c.name]
         const base = baselineMetrics[c.name]
-        const limit = base != null && Number.isFinite(base) ? (base * Number(c.maxPct)) / 100 : null
+        const limit = base != null && Number.isFinite(base) ? (base * c.maxPct) / 100 : null
         if (value == null || !Number.isFinite(value) || limit == null) {
           constraintResults.push({ name: c.name, status: 'skipped', reason: 'no baseline or value' })
           continue
@@ -575,6 +892,19 @@ export class AutoresearchService extends Service {
     }
 
     const isolation = this.getIsolation(state.config.isolationMode)
+    const wtInfo = isolation.inspectWorktree?.(workCwd) ?? inspectWorktree(workCwd)
+    if (state.config.isolationMode === 'worktree' && wtInfo?.isLinkedWorktree !== true) {
+      throw new AutoresearchError(
+        `refusing to log experiment in main checkout "${workCwd}" while segment isolation_mode is "worktree"; enter a linked worktree with /autoresearch worktree`,
+        'AUTORESEARCH_WORKTREE_REQUIRED',
+      )
+    }
+    const resolvedWorktree = input.worktree !== undefined
+      ? input.worktree
+      : (wtInfo?.isLinkedWorktree ? formatWorktreeRef(wtInfo.path, wtInfo.repositoryRoot) : undefined)
+    const resolvedBranch = input.branch !== undefined
+      ? input.branch
+      : (wtInfo?.isLinkedWorktree && wtInfo.branch ? wtInfo.branch : undefined)
     let commit: string | null = input.commit ?? null
     if (status === 'keep') {
       const hash = isolation.commit(workCwd, {
@@ -604,8 +934,8 @@ export class AutoresearchService extends Service {
       ...input.asi !== undefined ? { asi: input.asi } : {},
       ...status === 'checks_failed' ? { checksFailed: true } : {},
       ...input.parentRunId !== undefined ? { parentRunId: input.parentRunId } : {},
-      ...input.worktree !== undefined ? { worktree: input.worktree } : {},
-      ...input.branch !== undefined ? { branch: input.branch } : {},
+      ...resolvedWorktree !== undefined ? { worktree: resolvedWorktree } : {},
+      ...resolvedBranch !== undefined ? { branch: resolvedBranch } : {},
       ...input.agentSessionId !== undefined ? { agentSessionId: input.agentSessionId } : {},
       ...input.evaluator !== undefined ? { evaluator: input.evaluator } : {},
       timestamp: new Date().toISOString(),
@@ -663,6 +993,8 @@ export class AutoresearchService extends Service {
       confidence: confSnapshot ? { level: confSnapshot.level, value: Number(confSnapshot.confidence.toFixed(2)) } : null,
       plateau: nextState.plateau,
       doom_loop: doom?.doomLoop ?? false,
+      ...resolvedWorktree != null ? { worktree: resolvedWorktree } : {},
+      ...resolvedBranch != null ? { branch: resolvedBranch } : {},
       ...constraintResults.length > 0 ? { constraints: constraintResults } : {},
       ...after ? { after_steer: after.steer } : {},
       ...revisitWorthy ? { revisit_nudge: REVISIT_NUDGE } : {},

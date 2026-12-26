@@ -17,6 +17,7 @@
     { "path": "../../skill/skill" },
     { "path": "../../core/tools" },
     { "path": "../../util/values" },
-    { "path": "../../session/working-directory" }
+    { "path": "../../session/working-directory" },
+    { "path": "../worktree" }
   ]
 }

@@ -36,7 +36,7 @@ Add `.auto/` and `autoresearch-dashboard.html` to `.gitignore` so experiment com
 
 ## 6. Start the loop
 
-1. Ensure the workspace is a clean Git repository (recommend `git checkout -b autoresearch/<tag>`).
-2. Call `init_experiment` with `name`, `metric_name`, and `direction`.
+1. Ensure the workspace is a clean Git repository with at least one commit.
+2. Call `init_experiment` with `name`, `metric_name`, and `direction`. By default it uses `isolation_mode: "worktree"`, creating or entering an isolated linked Git worktree (`.agents/worktrees/autoresearch-<slug>-<hex>`), delegating to `ctx.worktrees` when available and syncing `.auto/` scaffolding from the source checkout. Pass `worktree_name` / `worktree_from` to customize the worktree, or `isolation_mode: "in-place"` (or `/autoresearch --in-place <goal>`) to run in the current checkout.
 3. Run a baseline pass (`run_experiment` → `log_experiment`).
-4. Iterate one focused change at a time.
+4. Iterate one focused change at a time. Use `/autoresearch worktree status` to inspect or `/autoresearch worktree exit` to return to the source checkout.

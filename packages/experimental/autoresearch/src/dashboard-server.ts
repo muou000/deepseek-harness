@@ -9,6 +9,7 @@ import { createServer } from 'node:http'
 import type { Server, ServerResponse } from 'node:http'
 import { join, resolve } from 'node:path'
 import { renderLiveDashboard } from './dashboard.ts'
+import { AutoresearchError } from './error.ts'
 import { readSessionConfig, rebuildState } from './ledger.ts'
 import { LOG_FILE } from './paths.ts'
 
@@ -99,7 +100,7 @@ export class DashboardServerManager {
           this.servers.set(key, { server: srv, port, url, clients })
           resolveStart({ port, url })
         } else {
-          rejectStart(new Error('dashboard server failed to bind'))
+          rejectStart(new AutoresearchError('dashboard server failed to bind', 'AUTORESEARCH_UNAVAILABLE'))
         }
       })
     })

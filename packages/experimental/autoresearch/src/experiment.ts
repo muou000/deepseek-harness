@@ -10,6 +10,12 @@ export const METRIC_RE = /^METRIC\s+([\w.µ]+)=(\S+)$/
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
+function toText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return ''
+}
+
 /**
  * Parse `METRIC name=value` lines out of command output.
  * Last value wins for duplicate keys; prototype-polluting names are rejected.
@@ -23,7 +29,7 @@ export function parseMetricLines(
 ): { metrics: Record<string, number>; primary: number | undefined } {
   const metrics: Record<string, number> = {}
   let primary: number | undefined
-  for (const line of String(output ?? '').split('\n')) {
+  for (const line of toText(output).split('\n')) {
     const match = METRIC_RE.exec(line.trim())
     if (!match) continue
     const name = match[1]
@@ -131,7 +137,7 @@ function scriptPathVariants(measureScript: string): string[] {
  * @returns normalized command core when valid, or `null` when rejected.
  */
 export function unwrapMeasureCommand(command: unknown, measureScript: string): string | null {
-  let cmd = String(command ?? '').trim()
+  let cmd = toText(command).trim()
   if (!cmd) return null
   let prev: string
   do {
@@ -184,7 +190,7 @@ export function isStopReached(
  * @returns sorted lowercase token string, or `null` when empty.
  */
 export function normalizeHypothesis(text: unknown): string | null {
-  const tokens = String(text ?? '')
+  const tokens = toText(text)
     .toLowerCase()
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
     .split(/\s+/)
@@ -217,7 +223,7 @@ export function hypothesesSimilar(a: string | null | undefined, b: string | null
  */
 export function directionLabel(run: RunLike): string {
   const raw = run.asi?.hypothesis || run.description || ''
-  const clause = String(raw).split(/[,.;，。；]/)[0]?.trim() || ''
+  const clause = raw.split(/[,.;，。；]/)[0]?.trim() || ''
   if (clause.length > 40) return `${clause.slice(0, 40)}…`
   return clause || (run.status ?? '?')
 }

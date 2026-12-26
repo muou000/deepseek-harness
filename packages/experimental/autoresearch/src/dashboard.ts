@@ -187,8 +187,9 @@ function renderBody(state: SessionState, live: boolean): string {
 <body>
 <h1>autoresearch · ${escapeHtml(cfg?.name ?? 'session')}</h1>
 <div class="meta">
-  ${cfg ? `metric <code>${escapeHtml(cfg.metricName ?? '')}</code> · direction <code>${escapeHtml(direction)}</code>` : 'no session yet'}
+  ${cfg ? `metric <code>${escapeHtml(cfg.metricName)}</code> · direction <code>${escapeHtml(direction)}</code>` : 'no session yet'}
   ${cfg?.metricUnit ? ` · unit <code>${escapeHtml(cfg.metricUnit)}</code>` : ''}
+  ${cfg?.isolationMode ? ` · isolation <code>${escapeHtml(cfg.isolationMode)}</code>` : ''}
 </div>
 <div class="cards">
   <div class="card"><div class="n">${state.runs.length}</div>experiments</div>
@@ -211,7 +212,7 @@ ${rows.map(r => `<tr>
   <td><span class="badge ${r.cls}">${STATUS_LABEL[r.run.status] ?? escapeHtml(r.run.status)}</span></td>
   <td>${fmtMetric(r.run.metric)}</td>
   <td class="${r.cls}">${r.improved ? '▲' : '▼'} ${escapeHtml(r.deltaText)}</td>
-  <td>${r.run.commit ? `<code>${escapeHtml(r.run.commit)}</code>` : '—'}</td>
+  <td>${r.run.commit ? `<code>${escapeHtml(r.run.commit)}</code>` : '—'}${r.run.branch ? ` <span class="revisits">${escapeHtml(r.run.branch)}</span>` : ''}</td>
   <td class="desc">${escapeHtml(r.run.description ?? '')}${r.revisitsN != null ? ` <span class="revisits">↻ Revisiting #${r.revisitsN}</span>` : ''}</td>
 </tr>`).join('\n')}
 </tbody>

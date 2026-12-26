@@ -9,9 +9,11 @@ import { existsSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandDefinitionId, CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { AutoresearchError } from './error.ts'
+import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
+import { isGitRepo } from './git.ts'
 import { autoPaths } from './paths.ts'
+import type { IsolationMode } from './types.ts'
+import { inspectWorktree, listWorktrees } from './worktree.ts'
 
 const DEFINITION_ID = brandString<CommandDefinitionId>('@muou000/dsh-autoresearch')
 
@@ -20,10 +22,20 @@ function renderStatus(ctx: Context, projectCwd: string): string {
   const off = ctx.autoresearch.isOff(projectCwd)
   const state = ctx.autoresearch.getState(projectCwd)
   const maxIter = state.maxIterations ?? ctx.autoresearch.resolvedConfig.maxIterations
+  const effectiveIsolation = state.config?.isolationMode ?? ctx.autoresearch.resolveIsolationMode(projectCwd)
+  const wtInfo = ctx.autoresearch.getWorktreeInfo(projectCwd)
+  const backend = ctx.autoresearch.hasWorktreeRuntime() ? 'dsh-worktree' : 'git-worktree fallback'
   const lines = [
     `Autoresearch status (${off ? 'paused' : 'active'})`,
     `Research dir: ${workCwd}`,
+    `Isolation: ${effectiveIsolation}`,
+    `Worktree backend: ${backend}`,
   ]
+  if (wtInfo !== null) {
+    lines.push(`Worktree: ${wtInfo.isLinkedWorktree ? `linked (${wtInfo.path})` : `main checkout (${wtInfo.path})`}`)
+    lines.push(`Branch: ${wtInfo.branch || 'detached'}`)
+    lines.push(`Repository root: ${wtInfo.repositoryRoot}`)
+  }
   if (!state.config) {
     lines.push('No active experiment segment (.auto/log.jsonl).')
     lines.push('Start with: /autoresearch <goal>')
@@ -43,6 +55,33 @@ function renderStatus(ctx: Context, projectCwd: string): string {
   return lines.join('\n')
 }
 
+function renderWorktreeStatus(ctx: Context, projectCwd: string): string {
+  const workCwd = ctx.autoresearch.resolveWorkDir(projectCwd)
+  const wtInfo = inspectWorktree(workCwd)
+  const backend = ctx.autoresearch.hasWorktreeRuntime() ? 'dsh-worktree' : 'git-worktree fallback'
+  if (wtInfo === null) {
+    return `Not a Git repository: ${workCwd}\nWorktree backend: ${backend}`
+  }
+  const lines = [
+    'Worktree status',
+    `Checkout: ${wtInfo.isLinkedWorktree ? 'linked worktree' : 'main checkout'}`,
+    `Path: ${wtInfo.path}`,
+    `Branch: ${wtInfo.branch || 'detached'}`,
+    `Repository root: ${wtInfo.repositoryRoot}`,
+    `Backend: ${backend}`,
+  ]
+  const registered = listWorktrees(wtInfo.repositoryRoot)
+  if (registered.length > 0) {
+    lines.push('Registered worktrees:')
+    for (const entry of registered) {
+      const marker = entry.path === wtInfo.path ? '*' : '-'
+      const label = entry.branch ? `[${entry.branch}]` : entry.bare ? '[bare]' : '[detached]'
+      lines.push(`  ${marker} ${entry.path} ${label}`)
+    }
+  }
+  return lines.join('\n')
+}
+
 async function handleAutoresearchCommand(ctx: Context, invocation: CommandInvocation): Promise<CommandResult> {
   const raw = invocation.rawInput.trim()
   const parts = raw.length > 0 ? raw.split(/\s+/) : []
@@ -54,6 +93,31 @@ async function handleAutoresearchCommand(ctx: Context, invocation: CommandInvoca
   try {
     if (sub === 'status') {
       return { kind: 'success', text: renderStatus(ctx, projectCwd) }
+    }
+    if (sub === 'worktree') {
+      const wtParts = rest.length > 0 ? rest.split(/\s+/) : []
+      const wtAction = wtParts[0]?.toLowerCase() ?? ''
+      if (wtAction === 'status') {
+        return { kind: 'success', text: renderWorktreeStatus(ctx, projectCwd) }
+      }
+      if (wtAction === 'exit') {
+        const left = await ctx.autoresearch.exitWorktree(invocation.agent)
+        return {
+          kind: 'success',
+          text: `Exited worktree (${left.backend}):\n  Left: ${left.path}${left.branch ? ` [${left.branch}]` : ''}\n  Returned to: ${left.repositoryRoot}`,
+        }
+      }
+      const targetName = rest.length > 0 ? rest : undefined
+      const wt = await ctx.autoresearch.ensureWorktree(invocation.agent, {
+        ...targetName !== undefined ? { name: targetName } : {},
+      })
+      const synced = wt.syncedFiles.length > 0
+        ? `\n  Synced .auto/: ${wt.syncedFiles.join(', ')}`
+        : ''
+      return {
+        kind: 'success',
+        text: `${wt.created ? 'Created' : 'Using'} linked worktree (${wt.backend}):\n  Path: ${wt.path}\n  Branch: ${wt.branch || 'detached'}\n  Repository root: ${wt.repositoryRoot}${synced}`,
+      }
     }
     if (sub === 'off') {
       ctx.autoresearch.setOff(projectCwd, true)
@@ -102,40 +166,92 @@ async function handleAutoresearchCommand(ctx: Context, invocation: CommandInvoca
     }
 
     // Default: start or resume autoresearch mode.
+    let requestedMode: IsolationMode | undefined
+    let requestedWorktreeName: string | undefined
+    let goal = raw
+    if (sub === '--in-place') {
+      requestedMode = 'in-place'
+      goal = rest
+    } else if (sub === '--worktree') {
+      requestedMode = 'worktree'
+      if (parts[1] !== undefined && parts[1].length > 0) {
+        requestedWorktreeName = parts[1]
+        goal = rest.slice(parts[1].length).trim()
+      } else {
+        goal = ''
+      }
+    }
+
     ctx.autoresearch.armSession(invocation.agent.id)
     if (ctx.autoresearch.isOff(projectCwd)) {
       ctx.autoresearch.setOff(projectCwd, false)
     }
-    const paths = autoPaths(workCwd)
-    const canResume = existsSync(paths.log) && existsSync(paths.prompt)
+
+    let activeProjectCwd = projectCwd
+    let activeWorkCwd = workCwd
+    let paths = autoPaths(activeWorkCwd)
+    let hasLog = existsSync(paths.log)
+    let canResume = hasLog && existsSync(paths.prompt)
+    const effectiveMode = ctx.autoresearch.resolveIsolationMode(activeProjectCwd, requestedMode)
+    let worktreeNote = ''
+
+    const shouldEnterWorktree = requestedMode === 'worktree'
+      || (!hasLog && effectiveMode === 'worktree' && isGitRepo(activeProjectCwd))
+    if (shouldEnterWorktree) {
+      const currentWt = inspectWorktree(activeProjectCwd)
+      if (currentWt !== null && (!currentWt.isLinkedWorktree || requestedWorktreeName !== undefined)) {
+        const wt = await ctx.autoresearch.ensureWorktree(invocation.agent, {
+          ...requestedWorktreeName !== undefined ? { name: requestedWorktreeName } : {},
+          ...goal.length > 0 ? { hint: goal } : {},
+        })
+        activeProjectCwd = ctx.autoresearch.resolveProjectDir(invocation.agent)
+        activeWorkCwd = ctx.autoresearch.resolveWorkDir(activeProjectCwd)
+        paths = autoPaths(activeWorkCwd)
+        hasLog = existsSync(paths.log)
+        canResume = hasLog && existsSync(paths.prompt)
+        const synced = wt.syncedFiles.length > 0 ? ` (synced: ${wt.syncedFiles.join(', ')})` : ''
+        worktreeNote = `Worktree: ${wt.path} [${wt.branch || 'detached'}] (${wt.backend})${synced}`
+      }
+    } else if (hasLog && effectiveMode === 'worktree') {
+      const currentWt = inspectWorktree(activeWorkCwd)
+      if (currentWt !== null && !currentWt.isLinkedWorktree) {
+        worktreeNote = 'Note: resuming existing ledger in main checkout; run `/autoresearch worktree` to isolate future trials.'
+      }
+    }
+
     const promptText = canResume
       ? [
         'Enter autoresearch mode and RESUME the active experiment session:',
         '1. Read `.auto/prompt.md` and the current ledger summary.',
         '2. Continue the loop: one focused change → `run_experiment` → `log_experiment` (`keep`/`discard`/`crash`/`checks_failed`).',
         '3. Respect frozen benchmark files (`.auto/measure.*`, `.auto/checks.*`).',
-        raw ? `\nAdditional context: ${raw}` : '',
+        worktreeNote,
+        goal ? `\nAdditional context: ${goal}` : '',
       ].filter(Boolean).join('\n')
       : [
         'Enter autoresearch mode and SET UP a new experiment session:',
         '1. Load the `autoresearch` skill for the setup protocol.',
         '2. Pick a mechanical metric (`METRIC name=value`), create frozen `.auto/measure.mjs` (or `.sh`/`.ps1`), optional `.auto/checks.*`, and write `.auto/prompt.md`.',
-        '3. Call `init_experiment`, run a baseline pass, log it, and start iterating.',
-        raw ? `\nGoal: ${raw}` : '',
+        requestedMode === 'in-place'
+          ? '3. Call `init_experiment` with `isolation_mode: "in-place"`, run a baseline pass, log it, and start iterating.'
+          : '3. Call `init_experiment`, run a baseline pass, log it, and start iterating.',
+        worktreeNote,
+        goal ? `\nGoal: ${goal}` : '',
       ].filter(Boolean).join('\n')
 
     invocation.agent.followup(createUserMessage({
       content: [{ type: 'text', text: promptText }],
       source: { kind: 'user' },
     }))
+    const statusSuffix = worktreeNote ? `\n${worktreeNote}` : ''
     return {
       kind: 'success',
-      text: canResume
+      text: `${canResume
         ? 'Autoresearch session armed and resuming.'
-        : 'Autoresearch session armed for setup.',
+        : 'Autoresearch session armed for setup.'}${statusSuffix}`,
     }
   } catch (err: unknown) {
-    if (err instanceof AutoresearchError) {
+    if (err instanceof HarnessError) {
       return { kind: 'error', text: `${err.code}: ${err.message}` }
     }
     throw err
@@ -150,8 +266,8 @@ export function registerAutoresearchCommand(ctx: Context): void {
   ctx.commands.register({
     definitionId: DEFINITION_ID,
     name: 'autoresearch',
-    description: 'Start, resume, inspect, pause, export, clear, or finalize an autoresearch experiment loop',
-    input: { hint: '[<goal>|status|off|on|export|clear|finalize [<groups.json>]]' },
+    description: 'Start, resume, inspect, manage worktrees, pause, export, clear, or finalize an autoresearch experiment loop',
+    input: { hint: '[<goal>|--in-place <goal>|--worktree [<name>] <goal>|status|worktree [status|exit|<name>]|off|on|export|clear|finalize [<groups.json>]]' },
     handler: invocation => handleAutoresearchCommand(ctx, invocation),
   })
 }

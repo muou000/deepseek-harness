@@ -23,22 +23,25 @@ Set a goal, pick a mechanical metric, and let the loop iterate. The native DSH `
 - `prompt.md`: session charter (goal / metric / scope / Off Limits / What's Been Tried).
 - `measure.mjs` / `measure.sh` / `measure.ps1`: frozen benchmark printing `METRIC name=value` lines. Prefer `.mjs` for cross-platform Windows + POSIX portability.
 - `checks.mjs` / `checks.sh` / `checks.ps1`: optional frozen correctness gate run after a passing benchmark.
-- `config.json`: optional per-project overrides (`maxIterations`, `consecutiveFailures`, `workingDir`, `auditBypass`, `autoresearchOff`).
+- `config.json`: optional per-project overrides (`maxIterations`, `consecutiveFailures`, `workingDir`, `isolationMode`, `auditBypass`, `autoresearchOff`).
 - `ideas.md`: optional hypothesis backlog.
 
 ## Native tools
 
-- `init_experiment` — start or advance a segment (supports optional `isolation_mode` and `evaluator` for RSI providers).
+- `init_experiment` — start or advance a segment (defaults to `isolation_mode: "worktree"`, creating or entering a linked Git worktree when not already in one; supports optional `worktree_name`, `worktree_from`, `isolation_mode`, and `evaluator`).
 - `run_experiment` — run the benchmark (`repeat: 1-10` returns median metric) and optional correctness gate.
-- `log_experiment` — audit and record the outcome (`keep` commits with `experiment:` prefix; `discard`/`crash`/`checks_failed` roll back while preserving `.auto/`; supports optional `parent_run_id`, `worktree`, `branch`).
+- `log_experiment` — audit and record the outcome (`keep` commits with `experiment:` prefix; `discard`/`crash`/`checks_failed` roll back while preserving `.auto/`; automatically records `worktree` and `branch` when in a linked worktree and supports optional `parent_run_id`).
 - `export_dashboard` — write `autoresearch-dashboard.html` and start a per-workspace loopback live SSE dashboard server.
 - `clear_experiments` — delete `.auto/log.jsonl` while preserving scripts and charter.
 - `finalize_experiments` — pure Node/TS split of kept commits into non-overlapping topic branches (`autoresearch/<goal>/NN-<slug>`).
 
 ## Commands
 
-- `/autoresearch <goal>` — arm and start or resume the loop.
-- `/autoresearch status` — print current segment metrics without a model turn.
+- `/autoresearch <goal>` — arm and start or resume the loop (creates or enters an isolated worktree for fresh sessions by default).
+- `/autoresearch --in-place <goal>` — start directly in the current checkout without creating a worktree.
+- `/autoresearch --worktree [<name>] <goal>` — explicitly create or enter the named worktree before starting or resuming.
+- `/autoresearch worktree [status|exit|<name>]` — inspect worktrees, return to the source checkout, or enter/create a worktree with `.auto/` scaffolding synced.
+- `/autoresearch status` — print current segment metrics and worktree isolation state without a model turn.
 - `/autoresearch off` / `/autoresearch on` — pause or resume auto-continuation and hints.
 - `/autoresearch export` — export static HTML and ensure the live dashboard URL is running.
 - `/autoresearch clear` — reset `.auto/log.jsonl`.

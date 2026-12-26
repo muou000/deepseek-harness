@@ -121,12 +121,12 @@ export function finalizeExperiments(projectCwd: string, spec: FinalizeGroupsSpec
   let prev = mergeBase
   for (let i = 0; i < spec.groups.length; i++) {
     const group = spec.groups[i]
-    if (!group || !group.last_commit?.trim()) {
+    if (!group || !group.last_commit.trim()) {
       throw new AutoresearchError(`group ${i} is missing last_commit`, 'AUTORESEARCH_FINALIZE_FAILED')
     }
     const lastCommit = group.last_commit.trim()
-    const slug = group.slug?.trim() || String(i)
-    const title = group.title?.trim() || 'experiment'
+    const slug = group.slug.trim() || String(i)
+    const title = group.title.trim() || 'experiment'
     const body = group.body ?? ''
     const branchName = `autoresearch/${goal}/${String(i + 1).padStart(2, '0')}-${slug}`
 

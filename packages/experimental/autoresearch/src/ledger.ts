@@ -116,7 +116,7 @@ export function rebuildState(cwd: string, options: RebuildStateOptions = {}): Se
   for (const e of entries) {
     if (e.type === 'config') {
       state.config = e
-      state.segment = e.segment ?? state.segment + 1
+      state.segment = e.segment
       state.runs = []
       state.baseline = null
       state.best = null
@@ -140,7 +140,7 @@ export function rebuildState(cwd: string, options: RebuildStateOptions = {}): Se
     }
   }
   if (state.config && state.runs.length > 0) {
-    state.confidence = confidenceForSegment(state.runs, state.config.direction ?? 'lower')
+    state.confidence = confidenceForSegment(state.runs, state.config.direction)
   }
   if (options.maxIterations !== undefined) state.maxIterations = options.maxIterations
   const plateauWindow = options.plateauWindow ?? 5
@@ -148,7 +148,7 @@ export function rebuildState(cwd: string, options: RebuildStateOptions = {}): Se
     state.plateau = detectPlateau(state.runs, {
       window: plateauWindow,
       minImprovement: options.plateauMinImprovement ?? 0.01,
-      direction: state.config.direction ?? 'lower',
+      direction: state.config.direction,
     })
   }
   return state

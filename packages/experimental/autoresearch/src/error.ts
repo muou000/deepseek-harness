@@ -17,6 +17,8 @@ export type AutoresearchErrorCode =
   | 'AUTORESEARCH_ITERATION_CAP'
   | 'AUTORESEARCH_CRASH_UNRESOLVED'
   | 'AUTORESEARCH_FINALIZE_FAILED'
+  | 'AUTORESEARCH_WORKTREE_REQUIRED'
+  | 'AUTORESEARCH_WORKTREE_FAILED'
   | 'AUTORESEARCH_UNAVAILABLE'
 
 /** Structured error thrown by autoresearch services, tools, and guards. */

@@ -136,10 +136,39 @@ export interface SessionConfig {
   workingDir?: string
   auditBypass?: boolean
   autoresearchOff?: boolean
+  isolationMode?: IsolationMode
   benchmarkHashes?: { measure: string | null; checks: string | null } | null
   /** Service-managed: whether the latest `run_experiment` failed checks. */
   pendingChecksFailed?: boolean
   [key: string]: unknown
+}
+
+/** Git worktree inspection snapshot for a repository or linked checkout. */
+export interface WorktreeInfo {
+  readonly path: string
+  readonly repositoryRoot: string
+  readonly isLinkedWorktree: boolean
+  readonly branch: string
+  readonly commit: string
+}
+
+/** Result of ensuring a Session works inside an isolated linked Git worktree. */
+export interface WorktreeSessionResult {
+  readonly path: string
+  readonly branch: string
+  readonly baseCommit?: string
+  readonly repositoryRoot: string
+  readonly created: boolean
+  readonly backend: 'dsh-worktree' | 'git-worktree' | 'existing'
+  readonly syncedFiles: readonly string[]
+}
+
+/** Result of leaving a linked Git worktree back to its source checkout. */
+export interface WorktreeExitResult {
+  readonly path: string
+  readonly branch: string
+  readonly repositoryRoot: string
+  readonly backend: 'dsh-worktree' | 'git-worktree'
 }
 
 /** One secondary-metric upper-bound constraint enforced on `keep`. */
@@ -251,6 +280,7 @@ export interface AutoresearchWorkspaceIsolation {
   shortHash(cwd: string): string
   commit(cwd: string, payload: { description: string; result: unknown }): string | null
   rollback(cwd: string): void
+  inspectWorktree?(cwd: string): WorktreeInfo | null
 }
 
 /** Frozen-file hashes for benchmark drift detection. */

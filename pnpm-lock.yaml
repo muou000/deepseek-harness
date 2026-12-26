@@ -11918,6 +11918,9 @@ importers:
       '@deepseek-ai/dsh-commands':
         specifier: workspace:*
         version: link:../../interaction/commands
+      '@deepseek-ai/dsh-experimental-worktree':
+        specifier: workspace:*
+        version: link:../worktree
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../llm/llm

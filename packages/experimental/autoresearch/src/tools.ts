@@ -8,14 +8,6 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { AutoresearchError } from './error.ts'
-import type {
-  Asi,
-  Direction,
-  FinalizeGroup,
-  IsolationMode,
-  MetricConstraint,
-  RunStatus,
-} from './types.ts'
 
 /** Canonical names of every model-facing experiment tool. */
 export const AUTORESEARCH_TOOL_NAMES = [
@@ -27,14 +19,18 @@ export const AUTORESEARCH_TOOL_NAMES = [
   'finalize_experiments',
 ] as const
 
-function requireProjectDir(ctx: Context, exec: ToolRunContext): string {
+function requireAgent(exec: ToolRunContext): NonNullable<ToolRunContext['agent']> {
   if (exec.agent === undefined) {
     throw new AutoresearchError(
       'autoresearch tools require an active Agent session',
       'AUTORESEARCH_UNAVAILABLE',
     )
   }
-  return ctx.autoresearch.resolveProjectDir(exec.agent)
+  return exec.agent
+}
+
+function requireProjectDir(ctx: Context, exec: ToolRunContext): string {
+  return ctx.autoresearch.resolveProjectDir(requireAgent(exec))
 }
 
 function renderJson(_args: unknown, value: JsonValue): Array<{ type: 'text'; text: string }> {
@@ -49,25 +45,30 @@ export function registerAutoresearchTools(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'init_experiment',
     description:
-      'Start or restart an autoresearch experiment segment. Call once per optimization target: name the session, the primary metric (parsed from `METRIC name=value` lines), optional unit and direction (lower/higher, default lower). Optional `isolation_mode` and `evaluator` select registered RSI providers. Writes the segment config to `.auto/log.jsonl`.',
+      'Start or restart an autoresearch experiment segment. Call once per optimization target: name the session, the primary metric (parsed from `METRIC name=value` lines), optional unit and direction (lower/higher, default lower). `isolation_mode` defaults to `worktree`, creating or entering an isolated linked Git worktree when not already inside one; pass `in-place` to operate in the current checkout. Optional `worktree_name`, `worktree_from`, and `evaluator` customize worktree creation and registered providers. Writes the segment config to `.auto/log.jsonl`.',
     parameters: {
       name: { type: 'string', description: 'session name' },
       metric_name: { type: 'string', required: true, description: 'primary metric name, e.g. time_ms' },
       metric_unit: { type: 'string', description: 'optional unit: ms, s, kb, mb, ...' },
       direction: { type: 'string', enum: ['lower', 'higher'], description: 'lower is better (default) or higher is better' },
-      isolation_mode: { type: 'string', enum: ['in-place', 'worktree'], description: 'optional workspace isolation mode (default in-place)' },
+      isolation_mode: { type: 'string', enum: ['in-place', 'worktree'], description: 'workspace isolation mode (default worktree)' },
+      worktree_name: { type: 'string', description: 'optional branch and directory name when entering or creating a worktree' },
+      worktree_from: { type: 'string', description: 'optional base revision (commit, branch, or tag) when creating a new worktree' },
       evaluator: { type: 'string', description: 'optional registered evaluator id (default shell-script)' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     async execute(args, exec) {
-      const projectCwd = requireProjectDir(ctx, exec)
-      return ctx.autoresearch.initExperiment(projectCwd, {
+      const agent = requireAgent(exec)
+      return await ctx.autoresearch.initExperimentForAgent(agent, {
         name: args.name,
         metricName: args.metric_name,
         metricUnit: args.metric_unit,
-        direction: args.direction as Direction | undefined,
-        isolationMode: args.isolation_mode as IsolationMode | undefined,
+        direction: args.direction,
+        isolationMode: args.isolation_mode,
+        worktreeName: args.worktree_name,
+        worktreeFrom: args.worktree_from,
         evaluator: args.evaluator,
+        signal: exec.signal,
       }) as JsonValue
     },
   }))
@@ -128,12 +129,12 @@ export function registerAutoresearchTools(ctx: Context): void {
     async execute(args, exec) {
       const projectCwd = requireProjectDir(ctx, exec)
       return await ctx.autoresearch.logExperiment(projectCwd, {
-        status: args.status as RunStatus,
+        status: args.status,
         description: args.description,
         metric: args.metric,
         metrics: args.metrics as Record<string, number> | undefined,
-        constraints: args.constraints as MetricConstraint[] | undefined,
-        asi: args.asi as Asi | undefined,
+        constraints: args.constraints,
+        asi: args.asi,
         commit: args.commit,
         parentRunId: args.parent_run_id,
         worktree: args.worktree,
@@ -161,9 +162,9 @@ export function registerAutoresearchTools(ctx: Context): void {
       'Delete `.auto/log.jsonl` and reset experiment history while keeping `.auto/measure.*`, `.auto/checks.*`, and `.auto/prompt.md`.',
     parameters: {},
     output: { schema: { type: 'json' }, render: renderJson },
-    async execute(_args, exec) {
+    execute(_args, exec) {
       const projectCwd = requireProjectDir(ctx, exec)
-      return ctx.autoresearch.clearExperiments(projectCwd) as JsonValue
+      return Promise.resolve(ctx.autoresearch.clearExperiments(projectCwd) as JsonValue)
     },
   }))
 
@@ -191,38 +192,38 @@ export function registerAutoresearchTools(ctx: Context): void {
       },
     },
     output: { schema: { type: 'json' }, render: renderJson },
-    async execute(args, exec) {
+    execute(args, exec) {
       const projectCwd = requireProjectDir(ctx, exec)
       if (args.groups_json_path !== undefined && args.groups_json_path.trim().length > 0) {
         const res = ctx.autoresearch.finalizeFromFile(projectCwd, args.groups_json_path)
-        return {
+        return Promise.resolve({
           ok: res.ok,
           branches: res.branches,
           base: res.base,
           goal: res.goal,
           originalBranch: res.originalBranch,
           mergeBase: res.mergeBase,
-        }
+        })
       }
       if (!args.groups || args.groups.length === 0) {
-        throw new AutoresearchError(
+        return Promise.reject(new AutoresearchError(
           'provide either groups_json_path or a non-empty groups array',
           'AUTORESEARCH_INVALID_ARGS',
-        )
+        ))
       }
       const res = ctx.autoresearch.finalizeExperiments(projectCwd, {
         ...args.base !== undefined ? { base: args.base } : {},
         ...args.goal !== undefined ? { goal: args.goal } : {},
-        groups: args.groups as FinalizeGroup[],
+        groups: args.groups,
       })
-      return {
+      return Promise.resolve({
         ok: res.ok,
         branches: res.branches,
         base: res.base,
         goal: res.goal,
         originalBranch: res.originalBranch,
         mergeBase: res.mergeBase,
-      }
+      })
     },
   }))
 }

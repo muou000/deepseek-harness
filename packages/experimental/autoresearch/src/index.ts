@@ -72,6 +72,23 @@ export {
   rollbackWorkingTree,
   shortHash,
 } from './git.ts'
+export {
+  assertInLinkedWorktree,
+  createNativeWorktree,
+  createWorktreeGitIsolation,
+  findPoolWorktree,
+  formatWorktreeRef,
+  generateWorktreeName,
+  inspectWorktree,
+  isLinkedWorktree,
+  listWorktrees,
+  normalizeCanonicalPath,
+  sameCanonicalPath,
+  syncAutoScaffold,
+  validateRelativePoolDirectory,
+  validateWorktreeName,
+  type GitWorktreeEntry,
+} from './worktree.ts'
 export { finalizeExperiments, finalizeFromFile } from './finalize.ts'
 export {
   checkBenchmarkDrift,

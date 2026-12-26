@@ -9,7 +9,14 @@
  * @returns HTML-escaped string.
  */
 export function escapeHtml(value: unknown): string {
-  return String(value ?? '')
+  const raw = typeof value === 'string'
+    ? value
+    : value == null
+      ? ''
+      : typeof value === 'number' || typeof value === 'boolean'
+        ? String(value)
+        : JSON.stringify(value)
+  return raw
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')

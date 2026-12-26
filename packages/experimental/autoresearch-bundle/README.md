@@ -32,4 +32,4 @@ The bundle layer contributes no request content directly; `@muou000/dsh-autorese
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- Bundles only the Phase 1 `@muou000/dsh-autoresearch` plugin; Phase 2/3 worktree and DSH evaluator plugins will be composed as separate layers.
+- Bundles `@muou000/dsh-autoresearch` with built-in linked-worktree isolation (delegating automatically to `@deepseek-ai/dsh-experimental-worktree` when mounted, with native `git worktree` fallback). Separate DSH evaluator plugins will be composed as additional layers.

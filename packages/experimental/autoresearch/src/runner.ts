@@ -140,8 +140,14 @@ export function truncateTail(
   maxLines: number = LLM_MAX_LINES,
   maxBytes: number = LLM_MAX_BYTES,
 ): string {
-  if (text == null) return ''
-  const lines = String(text).split('\n')
+  const raw = typeof text === 'string'
+    ? text
+    : text == null
+      ? ''
+      : typeof text === 'number' || typeof text === 'boolean'
+        ? String(text)
+        : JSON.stringify(text)
+  const lines = raw.split('\n')
   let out = lines.slice(-maxLines).join('\n')
   if (Buffer.byteLength(out, 'utf8') > maxBytes) {
     out = Buffer.from(out, 'utf8').subarray(0, maxBytes).toString('utf8')
@@ -275,10 +281,14 @@ function spawnCollected(
       })
     }
 
-    proc.stdout?.on('data', onData)
-    proc.stderr?.on('data', onData)
-    proc.on('close', (code, exitSignal) => finish(code, exitSignal))
-    proc.on('error', err => finish(null, null, err.message))
+    proc.stdout.on('data', onData)
+    proc.stderr.on('data', onData)
+    proc.on('close', (code, exitSignal) => {
+      finish(code, exitSignal)
+    })
+    proc.on('error', (err) => {
+      finish(null, null, err.message)
+    })
   })
 }
 
@@ -328,7 +338,7 @@ export function createShellScriptEvaluator(): AutoresearchEvaluator {
   return {
     id: 'shell-script',
     async evaluate(request: EvaluatorRequest): Promise<EvaluatorResult> {
-      const repeat = Math.min(Math.max(Number(request.repeat) || 1, 1), 10)
+      const repeat = Math.min(Math.max(request.repeat || 1, 1), 10)
       const runs: EvaluatorRunRecord[] = []
       let last: CommandOutcome | null = null
 
@@ -497,11 +507,11 @@ function runHookRaw(
       resolve(outcome)
     }
 
-    proc.stdout?.on('data', (d: Buffer) => {
+    proc.stdout.on('data', (d: Buffer) => {
       if (total < HOOK_MAX_BYTES) chunks.push(d.subarray(0, HOOK_MAX_BYTES - total))
       total += d.length
     })
-    proc.stderr?.on('data', (d: Buffer) => {
+    proc.stderr.on('data', (d: Buffer) => {
       if (stderrTail.length < 1024) {
         stderrTail += d.toString('utf8').slice(0, 1024 - stderrTail.length)
       }
@@ -530,11 +540,11 @@ function runHookRaw(
         spawnError: err.message,
       })
     })
-    proc.stdin?.on('error', () => {
+    proc.stdin.on('error', () => {
       // Ignore EPIPE when a hook exits without reading stdin.
     })
-    proc.stdin?.write(`${JSON.stringify(payload)}\n`)
-    proc.stdin?.end()
+    proc.stdin.write(`${JSON.stringify(payload)}\n`)
+    proc.stdin.end()
   })
 }
 
@@ -567,7 +577,7 @@ function logHookEntry(cwd: string, stage: 'before' | 'after', r: HookOutcome): v
     exit_code: r.exitCode,
     duration_ms: r.durationMs,
     stdout_bytes: Buffer.byteLength(r.stdout, 'utf8'),
-    timed_out: r.timedOut === true,
+    timed_out: r.timedOut,
   })
 }
 

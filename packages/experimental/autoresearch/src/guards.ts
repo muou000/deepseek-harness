@@ -17,7 +17,8 @@ import {
   normalizeHypothesis,
 } from './experiment.ts'
 import { autoPaths, isFrozenBenchmarkPath } from './paths.ts'
-import type { SessionState } from './types.ts'
+import type { SessionState, WorktreeInfo } from './types.ts'
+import { formatWorktreeRef } from './worktree.ts'
 
 const GATED_EXPERIMENT_TOOLS = new Set([
   'run_experiment',
@@ -52,12 +53,15 @@ function extractTargetPaths(exec: ToolExecution): string[] {
   return []
 }
 
-function buildMemorySummary(state: SessionState, maxIterations: number): string {
+function buildMemorySummary(state: SessionState, maxIterations: number, wtInfo: WorktreeInfo | null): string {
   const cfg = state.config
   const lines: string[] = [
     `[autoresearch 记忆] segment ${state.segment}（metric=${cfg?.metricName ?? '—'}，direction=${cfg?.direction ?? 'lower'}）`
     + `已跑 ${state.runs.length}/${maxIterations} 次，baseline=${state.baseline ?? '—'}，best=${state.best ?? '—'}。`,
   ]
+  if (wtInfo?.isLinkedWorktree) {
+    lines.push(`当前隔离工作树：${formatWorktreeRef(wtInfo.path, wtInfo.repositoryRoot)}（branch=${wtInfo.branch || 'detached'}）。`)
+  }
 
   const tried: string[] = []
   const triedNorm: string[] = []
@@ -99,9 +103,9 @@ function buildMemorySummary(state: SessionState, maxIterations: number): string 
       let line = `#${r.run} ${r.status} metric=${r.metric ?? '—'} ${r.description ?? ''}`
       if (r.asi && typeof r.asi === 'object') {
         const parts: string[] = []
-        if (r.asi.hypothesis) parts.push(`hyp: ${String(r.asi.hypothesis)}`)
-        if (r.asi.next_action_hint) parts.push(`next: ${String(r.asi.next_action_hint)}`)
-        if (r.asi.rollback) parts.push(`rollback: ${String(r.asi.rollback)}`)
+        if (r.asi.hypothesis) parts.push(`hyp: ${r.asi.hypothesis}`)
+        if (r.asi.next_action_hint) parts.push(`next: ${r.asi.next_action_hint}`)
+        if (r.asi.rollback) parts.push(`rollback: ${r.asi.rollback}`)
         if (parts.length > 0) line += `\n    ${parts.join('\n    ')}`
       }
       return line
@@ -122,7 +126,7 @@ function buildMemorySummary(state: SessionState, maxIterations: number): string 
   return lines.join('\n')
 }
 
-function buildContinuationPrompt(state: SessionState, maxIterations: number): string {
+function buildContinuationPrompt(state: SessionState, maxIterations: number, wtInfo: WorktreeInfo | null): string {
   const dir = state.config?.direction ?? 'lower'
   const tail = state.runs
     .slice(-3)
@@ -130,9 +134,9 @@ function buildContinuationPrompt(state: SessionState, maxIterations: number): st
       let line = `#${r.run} ${r.status} metric=${r.metric ?? '—'} ${r.description ?? ''}`
       if (r.asi && typeof r.asi === 'object') {
         const parts: string[] = []
-        if (r.asi.hypothesis) parts.push(`hyp: ${String(r.asi.hypothesis)}`)
-        if (r.asi.next_action_hint) parts.push(`next: ${String(r.asi.next_action_hint)}`)
-        if (r.asi.rollback) parts.push(`rollback: ${String(r.asi.rollback)}`)
+        if (r.asi.hypothesis) parts.push(`hyp: ${r.asi.hypothesis}`)
+        if (r.asi.next_action_hint) parts.push(`next: ${r.asi.next_action_hint}`)
+        if (r.asi.rollback) parts.push(`rollback: ${r.asi.rollback}`)
         if (parts.length > 0) line += `\n    ${parts.join('\n    ')}`
       }
       return line
@@ -140,8 +144,12 @@ function buildContinuationPrompt(state: SessionState, maxIterations: number): st
     .join('\n')
 
   const doom = detectDoomLoop(state.runs)
+  const wtLine = wtInfo?.isLinkedWorktree
+    ? `工作树：${formatWorktreeRef(wtInfo.path, wtInfo.repositoryRoot)}（branch=${wtInfo.branch || 'detached'}）\n`
+    : ''
   return `[autoresearch] 实验循环未结束：segment ${state.segment} 已跑 ${state.runs.length}/${maxIterations} 次，`
     + `direction=${dir}，baseline=${state.baseline ?? '—'}，best=${state.best ?? '—'}。\n`
+    + wtLine
     + `最近记录：\n${tail}\n`
     + (doom !== null ? '检测到重复/震荡尝试：请停止重复同一假设，换一个结构性不同的方向。\n' : '')
     + '请继续下一个假设：修改代码 → run_experiment → log_experiment（keep/discard）。'
@@ -236,7 +244,8 @@ export function registerAutoresearchAgentHooks(ctx: Context): void {
     const state = ctx.autoresearch.getState(projectCwd)
     if (!state.config || state.runs.length === 0) return downstream
     const maxIter = state.maxIterations ?? ctx.autoresearch.resolvedConfig.maxIterations
-    const summary = buildMemorySummary(state, maxIter)
+    const wtInfo = ctx.autoresearch.getWorktreeInfo(projectCwd)
+    const summary = buildMemorySummary(state, maxIter, wtInfo)
     return {
       ...downstream,
       messages: [
@@ -262,8 +271,9 @@ export function registerAutoresearchAgentHooks(ctx: Context): void {
     const used = autoContinuations.get(agent) ?? 0
     if (used >= cfg.maxAutoContinuations) return
     autoContinuations.set(agent, used + 1)
+    const wtInfo = ctx.autoresearch.getWorktreeInfo(projectCwd)
     agent.steer(createUserMessage({
-      content: [{ type: 'text', text: buildContinuationPrompt(state, maxIter) }],
+      content: [{ type: 'text', text: buildContinuationPrompt(state, maxIter, wtInfo) }],
       source: { kind: 'autoresearch' },
     }))
   })

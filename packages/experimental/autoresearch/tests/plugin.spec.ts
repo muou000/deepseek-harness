@@ -1,17 +1,17 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SkillProvider } from '@deepseek-ai/dsh-skill'
 import type { PreToolDecision, ToolDefinition, ToolExecution, ToolGuard } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as autoresearch from '../src/index.ts'
-import type { AutoresearchEvaluator, AutoresearchWorkspaceIsolation } from '../src/types.ts'
+import type { AutoresearchEvaluator, AutoresearchWorkspaceIsolation, LedgerRun } from '../src/types.ts'
 
 const dirs: string[] = []
 function createRepo(): string {
@@ -80,16 +80,24 @@ function fakeAgent(ctx: Context, cwd: string, id = 'session-test') {
   return { agent, injected, steered, followed }
 }
 
-function createHarness(cwd: string) {
+function createHarness(initialCwd: string, worktreesService?: Record<string, unknown>) {
   const ctx = new Context()
   const tools = new Map<string, ToolDefinition>()
   const guards: ToolGuard[] = []
   const commands = new Map<string, { name: string; handler: (inv: unknown) => unknown }>()
   const skillProviders: SkillProvider[] = []
+  let currentCwd = initialCwd
 
   ctx.provide('workingDirectory', {
-    get: () => cwd,
+    get: () => currentCwd,
+    set: async (_agent: Agent, nextPath: string) => {
+      currentCwd = nextPath
+      return nextPath
+    },
   })
+  if (worktreesService !== undefined) {
+    ctx.provide('worktrees', worktreesService)
+  }
   ctx.provide('tools', {
     register(tool: ToolDefinition) {
       tools.set(tool.name, tool)
@@ -121,7 +129,15 @@ function createHarness(cwd: string) {
   })
   ctx.provide('agents', {})
 
-  return { ctx, tools, guards, commands, skillProviders }
+  return {
+    ctx,
+    tools,
+    guards,
+    commands,
+    skillProviders,
+    getCwd: () => currentCwd,
+    setCwd: (next: string) => { currentCwd = next },
+  }
 }
 
 afterEach(() => {
@@ -132,9 +148,9 @@ afterEach(() => {
 })
 
 describe('autoresearch Cordis plugin', () => {
-  it('runs full experiment lifecycle end-to-end with cross-platform .mjs benchmark', async () => {
+  it('runs full experiment lifecycle in default worktree isolation mode without mutating main checkout', async () => {
     const repo = createRepo()
-    const { ctx, tools, guards, commands, skillProviders } = createHarness(repo)
+    const { ctx, tools, guards, commands, skillProviders, getCwd, setCwd } = createHarness(repo)
     const { agent, steered } = fakeAgent(ctx, repo)
     const scope = await ctx.plugin(autoresearch, { maxIterations: 10, maxAutoContinuations: 2 })
 
@@ -166,19 +182,34 @@ describe('autoresearch Cordis plugin', () => {
       expect(guards.some(g => g({ name: 'str_replace_editor', arguments: { command: 'view', path: '.auto/measure.mjs' }, agent } as ToolExecution) !== undefined)).toBe(false)
       expect(guards.some(g => g({ name: 'write', arguments: { file_path: 'factor.txt', content: '5\n' }, agent } as ToolExecution) !== undefined)).toBe(false)
 
-      // Initialize session and run baseline + improved + discarded.
+      // Default init_experiment creates and enters a linked worktree and syncs .auto/measure.mjs.
       const execCtx = { agent, signal: new AbortController().signal }
-      const initRes = await tools.get('init_experiment')!.execute({ name: 'perf', metric_name: 'time_ms', direction: 'lower' }, execCtx as never) as { ok: boolean; segment: number }
+      const initRes = await tools.get('init_experiment')!.execute({ name: 'perf', metric_name: 'time_ms', direction: 'lower' }, execCtx as never) as {
+        ok: boolean
+        segment: number
+        isolation_mode: string
+        worktree: string
+        branch: string
+      }
       expect(initRes.ok).toBe(true)
       expect(initRes.segment).toBe(1)
+      expect(initRes.isolation_mode).toBe('worktree')
+      expect(initRes.branch).toMatch(/^autoresearch-perf-[0-9a-f]{4}$/)
+      expect(autoresearch.sameCanonicalPath(getCwd(), repo)).toBe(false)
+      expect(autoresearch.isLinkedWorktree(getCwd())).toBe(true)
+      expect(existsSync(join(getCwd(), '.auto', 'measure.mjs'))).toBe(true)
 
-      const run1 = await tools.get('run_experiment')!.execute({ command: 'node .auto/measure.mjs' }, execCtx as never) as { metric: number }
+      const wtCwd = getCwd()
+      const run1 = await tools.get('run_experiment')!.execute({ command: 'node .auto/measure.mjs' }, execCtx as never) as { metric: number; worktree: string; branch: string }
       expect(run1.metric).toBe(10)
-      const log1 = await tools.get('log_experiment')!.execute({ status: 'noop', metric: 10, description: 'baseline' }, execCtx as never) as { ok: boolean; baseline: number }
+      expect(run1.branch).toBe(initRes.branch)
+      const log1 = await tools.get('log_experiment')!.execute({ status: 'noop', metric: 10, description: 'baseline' }, execCtx as never) as { ok: boolean; baseline: number; worktree: string; branch: string }
       expect(log1.ok).toBe(true)
       expect(log1.baseline).toBe(10)
+      expect(log1.worktree).toBe(initRes.worktree)
+      expect(log1.branch).toBe(initRes.branch)
 
-      writeFileSync(join(repo, 'factor.txt'), '6\n', 'utf8')
+      writeFileSync(join(wtCwd, 'factor.txt'), '6\n', 'utf8')
       const run2 = await tools.get('run_experiment')!.execute({ command: 'node .auto/measure.mjs', repeat: 3 }, execCtx as never) as { metric: number; median_metric: number }
       expect(run2.metric).toBe(6)
       expect(run2.median_metric).toBe(6)
@@ -186,17 +217,34 @@ describe('autoresearch Cordis plugin', () => {
       expect(log2.best).toBe(6)
       expect(log2.commit).toMatch(/^[0-9a-f]{7}$/)
 
-      // Worse run rolls back factor.txt to 6.
-      writeFileSync(join(repo, 'factor.txt'), '20\n', 'utf8')
+      // Main checkout remains completely untouched.
+      expect(readFileSync(join(repo, 'factor.txt'), 'utf8').trim()).toBe('10')
+
+      // Worse run rolls back factor.txt to 6 inside the worktree.
+      writeFileSync(join(wtCwd, 'factor.txt'), '20\n', 'utf8')
       await tools.get('log_experiment')!.execute({
         status: 'discard',
         metric: 20,
         description: 'bad factor',
         asi: { hypothesis: 'try 20', rollback: 'too slow' },
       }, execCtx as never)
-      expect(readFileSync(join(repo, 'factor.txt'), 'utf8').trim()).toBe('6')
+      expect(readFileSync(join(wtCwd, 'factor.txt'), 'utf8').trim()).toBe('6')
 
-      // Pre-step injects aggregated ledger memory.
+      // Ledger rows automatically record worktree and branch.
+      const ledgerRuns = autoresearch.readLedger(wtCwd).filter((e): e is LedgerRun => e.type === 'run')
+      expect(ledgerRuns[0]?.worktree).toBe(initRes.worktree)
+      expect(ledgerRuns[1]?.branch).toBe(initRes.branch)
+
+      // Refuses run_experiment/log_experiment in main checkout when segment is worktree-isolated.
+      const mainCopy = autoresearch.createNativeWorktree(repo, { poolDir: '.agents/worktrees', name: 'temp-check' })
+      expect(mainCopy.branch).toBe('temp-check')
+      autoresearch.appendLedgerEntry(repo, { type: 'config', segment: 1, name: 'perf', metricName: 'time_ms', direction: 'lower', isolationMode: 'worktree' })
+      setCwd(repo)
+      await expect(ctx.autoresearch.runExperiment(repo, { command: 'node .auto/measure.mjs' })).rejects.toMatchObject({ code: 'AUTORESEARCH_WORKTREE_REQUIRED' })
+      await expect(ctx.autoresearch.logExperiment(repo, { status: 'noop', metric: 10, description: 'blocked' })).rejects.toMatchObject({ code: 'AUTORESEARCH_WORKTREE_REQUIRED' })
+      setCwd(wtCwd)
+
+      // Pre-step injects aggregated ledger memory including worktree info.
       const decision = await ctx.waterfall(
         'agent/pre-step',
         { agent, messages: [createUserMessage({ content: [{ type: 'text', text: 'next' }], source: { kind: 'user' } })], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: { provider: 'mock', model: 'mock' } },
@@ -221,20 +269,131 @@ describe('autoresearch Cordis plugin', () => {
       expect(exported.ok).toBe(true)
       expect(exported.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
 
-      // Status command returns summary.
+      // Status and worktree commands report linked checkout and return to source checkout cleanly.
       const status = await commands.get('autoresearch')!.handler({ agent, rawInput: 'status' }) as { kind: string; text: string }
       expect(status.kind).toBe('success')
       expect(status.text).toContain('Best: 6')
+      expect(status.text).toContain('Isolation: worktree')
+
+      const wtStatus = await commands.get('autoresearch')!.handler({ agent, rawInput: 'worktree status' }) as { kind: string; text: string }
+      expect(wtStatus.kind).toBe('success')
+      expect(wtStatus.text).toContain('linked worktree')
+
+      const wtExit = await commands.get('autoresearch')!.handler({ agent, rawInput: 'worktree exit' }) as { kind: string; text: string }
+      expect(wtExit.kind).toBe('success')
+      expect(autoresearch.sameCanonicalPath(getCwd(), repo)).toBe(true)
+    } finally {
+      await scope.dispose()
+    }
+  }, 20_000)
+
+  it('supports explicit in-place isolation mode via init_experiment and /autoresearch --in-place', async () => {
+    const repo = createRepo()
+    const { ctx, tools, commands, getCwd } = createHarness(repo)
+    const { agent, followed } = fakeAgent(ctx, repo)
+    const scope = await ctx.plugin(autoresearch)
+    try {
+      const start = await commands.get('autoresearch')!.handler({ agent, rawInput: '--in-place speed up factor' }) as { kind: string }
+      expect(start.kind).toBe('success')
+      expect(autoresearch.sameCanonicalPath(getCwd(), repo)).toBe(true)
+      expect(followed[0]).toContain('isolation_mode: "in-place"')
+
+      const execCtx = { agent, signal: new AbortController().signal }
+      const initRes = await tools.get('init_experiment')!.execute({
+        name: 'in-place-demo',
+        metric_name: 'time_ms',
+        direction: 'lower',
+        isolation_mode: 'in-place',
+      }, execCtx as never) as { ok: boolean; isolation_mode: string }
+      expect(initRes.ok).toBe(true)
+      expect(initRes.isolation_mode).toBe('in-place')
+      expect(autoresearch.sameCanonicalPath(getCwd(), repo)).toBe(true)
+
+      writeFileSync(join(repo, 'factor.txt'), '4\n', 'utf8')
+      const logRes = await tools.get('log_experiment')!.execute({ status: 'keep', metric: 4, description: 'direct edit' }, execCtx as never) as { commit: string }
+      expect(logRes.commit).toMatch(/^[0-9a-f]{7}$/)
+      expect(readFileSync(join(repo, 'factor.txt'), 'utf8').trim()).toBe('4')
     } finally {
       await scope.dispose()
     }
   }, 15_000)
 
-  it('supports registering custom RSI evaluator and isolation providers as reversible effects', async () => {
+  it('auto-creates a worktree on fresh /autoresearch <goal>', async () => {
+    const repo = createRepo()
+    const { ctx, commands, getCwd } = createHarness(repo)
+    const { agent, followed } = fakeAgent(ctx, repo)
+    const scope = await ctx.plugin(autoresearch)
+    try {
+      const start = await commands.get('autoresearch')!.handler({ agent, rawInput: 'optimize json' }) as { kind: string; text: string }
+      expect(start.kind).toBe('success')
+      expect(start.text).toContain('Worktree:')
+      expect(autoresearch.isLinkedWorktree(getCwd())).toBe(true)
+      expect(existsSync(join(getCwd(), '.auto', 'measure.mjs'))).toBe(true)
+      expect(followed[0]).toContain('Worktree:')
+    } finally {
+      await scope.dispose()
+    }
+  }, 15_000)
+
+  it('delegates to optional ctx.worktrees when mounted and falls back gracefully on NOT_FOUND / NOT_ENTERED', async () => {
+    const repo = createRepo()
+    const wt = autoresearch.createNativeWorktree(repo, { poolDir: '.agents/worktrees', name: 'dsh-wt-1' })
+    const calls: string[] = []
+    let throwOnEnter: Error | undefined
+    let throwOnExit: Error | undefined
+
+    const mockWorktrees = {
+      async enter(_agent: Agent, req: { name: string }) {
+        calls.push(`enter:${req.name}`)
+        if (throwOnEnter) throw throwOnEnter
+        return { path: wt.path, branch: wt.branch, repositoryRoot: repo }
+      },
+      async create(_agent: Agent, req: { name?: string; from?: string }) {
+        calls.push(`create:${req.name ?? ''}:${req.from ?? ''}`)
+        return { path: wt.path, branch: req.name ?? wt.branch, baseCommit: wt.baseCommit, repositoryRoot: repo }
+      },
+      async exit(_agent: Agent) {
+        calls.push('exit')
+        if (throwOnExit) throw throwOnExit
+        return { path: wt.path, branch: wt.branch, repositoryRoot: repo }
+      },
+    }
+
+    const { ctx, setCwd, getCwd } = createHarness(repo, mockWorktrees)
+    const { agent } = fakeAgent(ctx, repo)
+    const scope = await ctx.plugin(autoresearch)
+    try {
+      expect(ctx.autoresearch.hasWorktreeRuntime()).toBe(true)
+
+      // WORKTREE_NOT_FOUND on enter falls through to create.
+      throwOnEnter = new HarnessError('missing', 'WORKTREE_NOT_FOUND')
+      const created = await ctx.autoresearch.ensureWorktree(agent, { name: 'dsh-wt-1' })
+      expect(created.backend).toBe('dsh-worktree')
+      expect(created.created).toBe(true)
+      expect(calls).toEqual(['enter:dsh-wt-1', 'create:dsh-wt-1:'])
+
+      // HOST_UNSUPPORTED is rethrown directly without falling back.
+      throwOnEnter = new HarnessError('host unsupported', 'WORKTREE_HOST_UNSUPPORTED')
+      await expect(ctx.autoresearch.ensureWorktree(agent, { name: 'dsh-wt-1' })).rejects.toMatchObject({ code: 'WORKTREE_HOST_UNSUPPORTED' })
+
+      // WORKTREE_NOT_ENTERED on exit falls back to native workingDirectory.set.
+      setCwd(wt.path)
+      throwOnExit = new HarnessError('not entered', 'WORKTREE_NOT_ENTERED')
+      const exited = await ctx.autoresearch.exitWorktree(agent)
+      expect(exited.backend).toBe('git-worktree')
+      expect(autoresearch.sameCanonicalPath(getCwd(), repo)).toBe(true)
+    } finally {
+      await scope.dispose()
+    }
+    expect(ctx.autoresearch).toBeUndefined()
+  }, 15_000)
+
+  it('supports registering custom RSI evaluator and isolation providers and restores overridden built-ins', async () => {
     const repo = createRepo()
     const { ctx } = createHarness(repo)
     const scope = await ctx.plugin(autoresearch)
     try {
+      const builtInWorktree = ctx.autoresearch.getIsolation('worktree')
       const customEval: AutoresearchEvaluator = {
         id: 'mock-dsh-eval',
         async evaluate() {
@@ -253,7 +412,7 @@ describe('autoresearch Cordis plugin', () => {
         },
       }
       const customIso: AutoresearchWorkspaceIsolation = {
-        id: 'worktree',
+        id: 'custom-isolation',
         isGitRepo: () => true,
         isDirty: () => false,
         currentBranch: () => 'wt/demo',
@@ -261,14 +420,22 @@ describe('autoresearch Cordis plugin', () => {
         commit: () => '1234567',
         rollback: () => {},
       }
+      const overrideWorktree: AutoresearchWorkspaceIsolation = {
+        ...customIso,
+        id: 'worktree',
+      }
       const disposeEval = ctx.autoresearch.registerEvaluator(customEval)
       const disposeIso = ctx.autoresearch.registerIsolation(customIso)
+      const disposeOverride = ctx.autoresearch.registerIsolation(overrideWorktree)
       expect(ctx.autoresearch.getEvaluator('mock-dsh-eval')).toBe(customEval)
-      expect(ctx.autoresearch.getIsolation('worktree')).toBe(customIso)
+      expect(ctx.autoresearch.getIsolation('custom-isolation')).toBe(customIso)
+      expect(ctx.autoresearch.getIsolation('worktree')).toBe(overrideWorktree)
       disposeEval()
       disposeIso()
+      disposeOverride()
       expect(() => ctx.autoresearch.getEvaluator('mock-dsh-eval')).toThrow(/not registered/)
-      expect(() => ctx.autoresearch.getIsolation('worktree')).toThrow(/not registered/)
+      expect(() => ctx.autoresearch.getIsolation('custom-isolation')).toThrow(/not registered/)
+      expect(ctx.autoresearch.getIsolation('worktree')).toBe(builtInWorktree)
     } finally {
       await scope.dispose()
     }
