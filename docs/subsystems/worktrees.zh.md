@@ -413,6 +413,218 @@ interface WorktreeUiState {
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxautoresearch--autoresearchservice"></a>
+
+### `ctx.autoresearch` — `AutoresearchService`
+
+Core autoresearch service providing session-isolated ledger state, benchmark evaluation, Git commit/rollback, dashboard servers, and RSI extension seams.
+
+```ts cordis-catalog
+/**
+ * Check whether the optional `@deepseek-ai/dsh-experimental-worktree` runtime is attached.
+ * @returns `true` when `ctx.worktrees` is active.
+ */
+hasWorktreeRuntime(): boolean
+
+/**
+ * Register a custom benchmark evaluator provider as a reversible Cordis effect.
+ * Restores any previous provider with the same `id` on disposal.
+ * @param evaluator - evaluator implementation with a unique `id`.
+ * @returns disposer removing this evaluator.
+ */
+registerEvaluator(evaluator: AutoresearchEvaluator): () => void
+
+/**
+ * Register a custom workspace isolation provider as a reversible Cordis effect.
+ * Restores any previous provider with the same `id` on disposal.
+ * @param isolation - isolation implementation with a unique `id`.
+ * @returns disposer removing this isolation provider.
+ */
+registerIsolation(isolation: AutoresearchWorkspaceIsolation): () => void
+
+/**
+ * Resolve the active evaluator for a segment config.
+ * @param id - optional evaluator id stored on the segment.
+ * @returns matching evaluator, defaulting to `shell-script`.
+ */
+getEvaluator(id?: string | null): AutoresearchEvaluator
+
+/**
+ * Resolve the effective isolation mode using precedence:
+ * explicit argument > `.auto/config.json` `isolationMode` > plugin `defaultIsolationMode`.
+ * @param projectCwd - project root holding `.auto/config.json`.
+ * @param explicit - optional caller override.
+ * @returns effective {@link IsolationMode}.
+ */
+resolveIsolationMode(projectCwd: string, explicit?: IsolationMode | null): IsolationMode
+
+/**
+ * Resolve the active workspace isolation provider for a segment config.
+ * @param id - optional isolation id (`in-place` or `worktree`).
+ * @returns matching isolation provider, defaulting to `resolvedConfig.defaultIsolationMode`.
+ */
+getIsolation(id?: string | null): AutoresearchWorkspaceIsolation
+
+/**
+ * Inspect the Git worktree status for `projectCwd`'s effective research directory.
+ * @param projectCwd - Session project directory.
+ * @returns worktree snapshot, or `null` when not inside a Git repository.
+ */
+getWorktreeInfo(projectCwd: string): WorktreeInfo | null
+
+/**
+ * Ensure `agent` works inside an isolated linked Git worktree, delegating to
+ * `ctx.worktrees` when mounted and falling back to native `git worktree` otherwise.
+ * Synchronizes missing `.auto/` scaffolding from the source checkout into the worktree.
+ * @param agent - live Agent owning the Session.
+ * @param options - optional worktree name, base revision, goal hint, and abort signal.
+ * @returns resulting linked worktree metadata and synced `.auto/` file paths.
+ */
+async ensureWorktree( agent: Agent, options: { name?: string | undefined; from?: string | undefined; hint?: string | undefined; signal?: AbortSignal | undefined } = {}, ): Promise<WorktreeSessionResult>
+
+/**
+ * Leave the current linked Git worktree and return `agent` to its source checkout.
+ * Delegates to `ctx.worktrees.exit` when available and falls back to native inspection otherwise.
+ * @param agent - live Agent currently inside a linked worktree.
+ * @param signal - optional abort signal.
+ * @returns metadata for the exited worktree and the checkout returned to.
+ */
+async exitWorktree(agent: Agent, signal?: AbortSignal): Promise<WorktreeExitResult>
+
+/**
+ * Initialize an experiment segment for `agent`, creating or entering a linked
+ * Git worktree automatically when effective isolation mode is `worktree`.
+ * @param agent - live Agent owning the Session.
+ * @param input - segment configuration and optional worktree parameters.
+ * @returns initialization receipt including worktree metadata when isolated.
+ */
+async initExperimentForAgent(agent: Agent, input: InitExperimentInput): Promise<Record<string, unknown>>
+
+/**
+ * Resolve the project directory for an agent Session.
+ * @param agent - live Agent owning the Session.
+ * @returns absolute Session working directory.
+ */
+resolveProjectDir(agent: Agent): string
+
+/**
+ * Resolve the effective research directory for a project directory.
+ * Honors `.auto/config.json` `workingDir` when it points at an existing directory.
+ * @param projectCwd - Session project directory.
+ * @returns effective research directory.
+ */
+resolveWorkDir(projectCwd: string): string
+
+/**
+ * Mark a Session as explicitly armed for `/autoresearch` setup so
+ * `init_experiment` may execute before `.auto/log.jsonl` exists.
+ * @param sessionId - Session id to arm.
+ */
+armSession(sessionId: SessionId): void
+
+/**
+ * Check whether a Session was explicitly armed by `/autoresearch`.
+ * @param sessionId - Session id to check.
+ * @returns whether the Session is armed.
+ */
+isSessionArmed(sessionId: SessionId): boolean
+
+/**
+ * Check whether auto-resume hints and loop continuation are paused for `projectCwd`.
+ * @param projectCwd - project root holding `.auto/config.json`.
+ * @returns whether `autoresearchOff === true`.
+ */
+isOff(projectCwd: string): boolean
+
+/**
+ * Pause or resume auto-resume hints and loop continuation for `projectCwd`.
+ * @param projectCwd - project root holding `.auto/config.json`.
+ * @param off - `true` to pause, `false` to resume.
+ */
+setOff(projectCwd: string, off: boolean): void
+
+/**
+ * Read effective `maxIterations` for `projectCwd`.
+ * @param projectCwd - project root directory.
+ * @returns positive iteration cap.
+ */
+maxIterationsFor(projectCwd: string): number
+
+/**
+ * Read effective `consecutiveFailures` threshold for `projectCwd`.
+ * @param projectCwd - project root directory.
+ * @returns positive failure threshold.
+ */
+failureThresholdFor(projectCwd: string): number
+
+/**
+ * Reconstruct the current experiment segment state for `projectCwd`.
+ * @param projectCwd - project root directory.
+ * @returns reconstructed {@link AutoresearchSessionState}.
+ */
+getState(projectCwd: string): AutoresearchSessionState
+
+/**
+ * Start or advance an experiment segment in `.auto/log.jsonl`.
+ * @param projectCwd - project root directory.
+ * @param input - segment configuration fields.
+ * @returns initialization receipt with segment number and branch note.
+ */
+initExperiment(projectCwd: string, input: InitExperimentInput): Record<string, unknown>
+
+/**
+ * Execute the benchmark via the active evaluator with drift detection,
+ * benchmark lock enforcement, correctness checks, and `before.*` hook execution.
+ * @param projectCwd - project root directory.
+ * @param input - command, repeat count, timeout override, and cancellation signal.
+ * @returns aggregated benchmark metrics, checks result, output tail, and advisory notes.
+ */
+async runExperiment(projectCwd: string, input: RunExperimentInput): Promise<Record<string, unknown>>
+
+/**
+ * Audit and record an experiment result, committing on `keep` or rolling back
+ * on non-`keep` / non-`noop`, then running `.auto/hooks/after.*`.
+ * @param projectCwd - project root directory.
+ * @param input - run status, metrics, description, ASI, constraints, and optional RSI lineage fields.
+ * @returns recorded run summary with confidence, plateau, doom-loop, and next-action hint.
+ */
+async logExperiment(projectCwd: string, input: LogExperimentInput): Promise<Record<string, unknown>>
+
+/**
+ * Render static HTML and ensure the per-workspace live SSE dashboard is running.
+ * @param projectCwd - project root directory.
+ * @returns dashboard file path, loopback URL, and experiment count.
+ */
+async exportDashboard(projectCwd: string): Promise<{ ok: true; file: string; url: string; experiments: number; message: string }>
+
+/**
+ * Delete `.auto/log.jsonl` and reset pending checks state, keeping frozen scripts and charter.
+ * @param projectCwd - project root directory.
+ * @returns reset confirmation message.
+ */
+clearExperiments(projectCwd: string): { ok: true; message: string }
+
+/**
+ * Split kept experiment commits into clean, non-overlapping topic branches.
+ * @param projectCwd - project root directory.
+ * @param spec - inline groups specification.
+ * @returns created branch names and base metadata.
+ */
+finalizeExperiments(projectCwd: string, spec: FinalizeGroupsSpec): FinalizeResult
+
+/**
+ * Load a `groups.json` file and split kept experiment commits into topic branches.
+ * @param projectCwd - project root directory.
+ * @param groupsJsonPath - absolute or project-relative path to `groups.json`.
+ * @returns created branch names and base metadata.
+ */
+finalizeFromFile(projectCwd: string, groupsJsonPath: string): FinalizeResult
+```
+
+Types: [Agent](core.zh.md) · [AutoresearchEvaluator](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [AutoresearchSessionState](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [AutoresearchWorkspaceIsolation](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [FinalizeGroupsSpec](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [FinalizeResult](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [InitExperimentInput](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [IsolationMode](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [LogExperimentInput](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [RunExperimentInput](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [SessionId](core.zh.md) · [WorktreeExitResult](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [WorktreeInfo](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams) · [WorktreeSessionResult](../../packages/experimental/autoresearch/README.zh.md#rsi-extension-seams)
+
+Source: [`packages/experimental/autoresearch/src/service.ts`](../../packages/experimental/autoresearch/src/service.ts)
+
 <a id="ctxworktrees--worktreeservice"></a>
 
 ### `ctx.worktrees` — `WorktreeService`

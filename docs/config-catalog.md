@@ -6782,6 +6782,48 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-workspace-changes -->
 
+<!-- BEGIN GENERATED config-catalog:@muou000/dsh-autoresearch -->
+<a id="muou000dsh-autoresearch"></a>
+
+## `@muou000/dsh-autoresearch`
+
+- `inject`: `workingDirectory`
+- `source`: [`packages/experimental/autoresearch/src/service.ts`](../packages/experimental/autoresearch/src/service.ts)
+
+```ts config-catalog
+/** Configuration fields accepted by the `autoresearch` Cordis plugin. */
+export interface Config {
+  /** Default iteration cap per experiment segment. Overridable via `.auto/config.json`. */
+  maxIterations?: number
+  /** Consecutive failure count before suggesting stop. Overridable via `.auto/config.json`. */
+  consecutiveFailures?: number
+  /** Wall-clock timeout for benchmark runs in milliseconds. */
+  benchmarkTimeoutMs?: number
+  /** Wall-clock timeout for `.auto/checks.*` in milliseconds. */
+  checksTimeoutMs?: number
+  /** Wall-clock timeout for `.auto/hooks/before.*` and `after.*` in milliseconds. */
+  hookTimeoutMs?: number
+  /** Trailing valid-run window used to detect metric plateau. */
+  plateauWindow?: number
+  /** Minimum relative improvement over the plateau window before plateauing. */
+  plateauMinImprovement?: number
+  /** Whether `agent/turn-stopping` automatically continues an unfinished loop. */
+  autoContinue?: boolean
+  /** Maximum consecutive automatic continuations per user prompt. */
+  maxAutoContinuations?: number
+  /** Default workspace isolation mode for new experiment segments. */
+  defaultIsolationMode?: IsolationMode
+  /** Relative worktree pool directory used by the native `git worktree` fallback. */
+  worktreeDirectory?: string
+  /** Prefix for automatically generated worktree branch and directory names. */
+  worktreeNamePrefix?: string
+}
+
+/** Execution isolation strategy recorded on a segment config. */
+export type IsolationMode = 'in-place' | 'worktree'
+```
+<!-- END GENERATED config-catalog:@muou000/dsh-autoresearch -->
+
 ## Loadable plugins with no config
 
 These load from a `cordis.yml` entry with no `config:` block; they declare no configuration API.
@@ -7050,4 +7092,5 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-util-values` | — | [`packages/util/values/src/index.ts`](../packages/util/values/src/index.ts) |
 | `@deepseek-ai/dsh-util-workspace-path` | — | [`packages/util/workspace-path/src/index.ts`](../packages/util/workspace-path/src/index.ts) |
 | `@deepseek-ai/dsh-win32-process` | — | [`packages/subprocess/win32-process/src/index.ts`](../packages/subprocess/win32-process/src/index.ts) |
+| `@muou000/dsh-autoresearch-bundle` | — | [`packages/experimental/autoresearch-bundle/src/index.ts`](../packages/experimental/autoresearch-bundle/src/index.ts) |
 <!-- END GENERATED config-catalog:library -->

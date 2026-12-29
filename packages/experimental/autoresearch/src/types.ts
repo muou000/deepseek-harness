@@ -113,7 +113,7 @@ export interface Confidence {
 }
 
 /** Session state reconstructed by replaying `.auto/log.jsonl`. */
-export interface SessionState {
+export interface AutoresearchSessionState {
   config: LedgerConfig | null
   segment: number
   runs: LedgerRun[]
@@ -128,6 +128,8 @@ export interface SessionState {
   maxIterations?: number
   failureThreshold: number
 }
+
+export type { AutoresearchSessionState as SessionState }
 
 /** Per-project overrides stored in `.auto/config.json`. */
 export interface SessionConfig {

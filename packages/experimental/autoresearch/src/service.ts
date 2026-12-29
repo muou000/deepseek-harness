@@ -59,7 +59,7 @@ import type {
   LedgerRun,
   MetricConstraint,
   RunStatus,
-  SessionState,
+  AutoresearchSessionState,
   WorktreeExitResult,
   WorktreeInfo,
   WorktreeSessionResult,
@@ -123,8 +123,10 @@ export const Config: z<Config> = z.object({
   worktreeNamePrefix: z.string().default('autoresearch-'),
 })
 
+export type { AutoresearchResolvedConfig as ResolvedConfig }
+
 /** Validated, fully materialized plugin configuration. */
-export interface ResolvedConfig {
+export interface AutoresearchResolvedConfig {
   readonly maxIterations: number
   readonly consecutiveFailures: number
   readonly benchmarkTimeoutMs: number
@@ -144,7 +146,7 @@ export interface ResolvedConfig {
  * @param config - raw plugin configuration.
  * @returns resolved configuration object.
  */
-export function resolveConfig(config: Config = {}): ResolvedConfig {
+export function resolveConfig(config: Config = {}): AutoresearchResolvedConfig {
   const worktreeDirectory = validateRelativePoolDirectory(config.worktreeDirectory ?? '.agents/worktrees')
   const worktreeNamePrefix = config.worktreeNamePrefix ?? 'autoresearch-'
   if (worktreeNamePrefix.startsWith('-')) {
@@ -218,7 +220,7 @@ export class AutoresearchService extends Service {
   static inject = ['workingDirectory']
 
   /** Validated, fully materialized plugin configuration. */
-  readonly resolvedConfig: ResolvedConfig
+  readonly resolvedConfig: AutoresearchResolvedConfig
   /** Per-workspace loopback HTTP + SSE dashboard server manager. */
   readonly dashboards: DashboardServerManager = new DashboardServerManager()
 
@@ -627,9 +629,9 @@ export class AutoresearchService extends Service {
   /**
    * Reconstruct the current experiment segment state for `projectCwd`.
    * @param projectCwd - project root directory.
-   * @returns reconstructed {@link SessionState}.
+   * @returns reconstructed {@link AutoresearchSessionState}.
    */
-  getState(projectCwd: string): SessionState {
+  getState(projectCwd: string): AutoresearchSessionState {
     const workCwd = this.resolveWorkDir(projectCwd)
     return rebuildState(workCwd, {
       maxIterations: this.maxIterationsFor(projectCwd),

@@ -5,6 +5,8 @@ kind: "package-bundle"
 
 # @muou000/dsh-autoresearch-bundle
 
+English | [中文](README.zh.md)
+
 ## Summary
 
 Optional profile bundle that mounts `@muou000/dsh-autoresearch` (`cordis.patch.yml`). It ships switched off so profiles opt in explicitly via Plugins or `--patch`.
@@ -14,6 +16,7 @@ Optional profile bundle that mounts `@muou000/dsh-autoresearch` (`cordis.patch.y
 - [Use this package](#use-this-package)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
 
 <a id="use-this-package"></a>
 ## Use this package
@@ -23,13 +26,34 @@ Enable **Autoresearch** in Plugins, or pass `--patch packages/experimental/autor
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through [`@muou000/dsh-autoresearch`](../autoresearch/README.md).
+### Enabling the experiment loop
+
+#### What the model sees
+
+When enabled, the bundle mounts [`@muou000/dsh-autoresearch`](../autoresearch/README.md#model-experience), which provides six tools and messages about experiment progress. The bundle adds no messages of its own.
+
+#### Token effect
+
+The disabled bundle adds no tokens. When enabled, the plugin contributes tool definitions, tool results, and messages for active experiments.
 
 #### KV Cache effect
 
-The bundle layer contributes no request content directly; `@muou000/dsh-autoresearch` owns tool schemas and injected messages.
+Enabling or disabling the tools can change the cached request prefix. The bundle does not rewrite earlier messages.
 
-<a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- Bundles `@muou000/dsh-autoresearch` with built-in linked-worktree isolation (delegating automatically to `@deepseek-ai/dsh-experimental-worktree` when mounted, with native `git worktree` fallback). Separate DSH evaluator plugins will be composed as additional layers.
+<a id="known-limitations-and-deferred-work"></a>
+
+- The bundle uses the linked-worktree isolation in `@muou000/dsh-autoresearch`. The plugin delegates to `@deepseek-ai/dsh-experimental-worktree` when mounted and uses native `git worktree` otherwise. The bundle does not include additional DSH evaluators.
+
+-----
+
+<a id="dev-note"></a>
+### Dev Note
+
+<details>
+<summary>Maintainer context — click to expand</summary>
+
+None.
+
+</details>

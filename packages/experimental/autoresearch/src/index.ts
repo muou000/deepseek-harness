@@ -15,6 +15,7 @@ export const name = 'autoresearch'
 export const inject = ['workingDirectory']
 
 export { Config, resolveConfig, AutoresearchService, AUTORESEARCH_TOOL_NAMES }
+export type { AutoresearchResolvedConfig } from './service.ts'
 export type { InitExperimentInput, LogExperimentInput, ResolvedConfig, RunExperimentInput }
 export { AutoresearchError, type AutoresearchErrorCode } from './error.ts'
 export {

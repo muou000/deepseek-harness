@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/autoresearch-bundle/README.md
+/:
+  en: 87f405511f7be95c
+  zh: 185270453870d74a
+/muou000-dsh-autoresearch-bundle:
+  en: 02cd20104c491e52
+  zh: 1f48f27a4663b4a8
+/muou000-dsh-autoresearch-bundle/summary:
+  en: d6c5af97531b847e
+  zh: 5dce7bfd682e56c8
+/muou000-dsh-autoresearch-bundle/table-of-contents:
+  en: 2e89ddb1e73218cb
+  zh: a7693087625cf787
+/muou000-dsh-autoresearch-bundle/use-this-package:
+  en: 92aab8432f2b5b6a
+  zh: 259731ee13776a8c
+/muou000-dsh-autoresearch-bundle/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/muou000-dsh-autoresearch-bundle/model-experience/enabling-the-experiment-loop:
+  en: efce8e8fab4622cd
+  zh: 74a223f721531d1b
+/muou000-dsh-autoresearch-bundle/model-experience/enabling-the-experiment-loop/what-the-model-sees:
+  en: e346d43df180dfcf
+  zh: bd9ed8a609753951
+/muou000-dsh-autoresearch-bundle/model-experience/enabling-the-experiment-loop/token-effect:
+  en: 489347bf873e8104
+  zh: cb442a15597734c1
+/muou000-dsh-autoresearch-bundle/model-experience/enabling-the-experiment-loop/kv-cache-effect:
+  en: 658fa64fe4e02c32
+  zh: fa8a9c6fdb308a1c
+/muou000-dsh-autoresearch-bundle/known-limitations-and-deferred-work:
+  en: d694ec0e9406a595
+  zh: 340ee4be68f97055
+/muou000-dsh-autoresearch-bundle/known-limitations-and-deferred-work/dev-note:
+  en: 279d01435256cd2a
+  zh: 83780964e5de2f54

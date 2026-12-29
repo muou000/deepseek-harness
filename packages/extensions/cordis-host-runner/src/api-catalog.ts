@@ -571,6 +571,177 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'autoresearch',
+    summary: 'Core autoresearch service providing session-isolated ledger state, benchmark evaluation, Git commit/rollback, dashboard servers, and RSI extension seams.',
+    description: 'Core autoresearch service providing session-isolated ledger state, benchmark evaluation, Git commit/rollback, dashboard servers, and RSI extension seams.',
+    methods: [
+      {
+        signature: 'readonly resolvedConfig: AutoresearchResolvedConfig',
+        description: 'Validated, fully materialized plugin configuration.',
+        parameters: [],
+      },
+      {
+        signature: 'readonly dashboards: DashboardServerManager = new DashboardServerManager()',
+        description: 'Per-workspace loopback HTTP + SSE dashboard server manager.',
+        parameters: [],
+      },
+      {
+        signature: 'hasWorktreeRuntime(): boolean',
+        description: 'Check whether the optional `@deepseek-ai/dsh-experimental-worktree` runtime is attached.',
+        parameters: [],
+        returns: '`true` when `ctx.worktrees` is active.',
+      },
+      {
+        signature: 'registerEvaluator(evaluator: AutoresearchEvaluator): () => void',
+        description: 'Register a custom benchmark evaluator provider as a reversible Cordis effect. Restores any previous provider with the same `id` on disposal.',
+        parameters: [{ name: 'evaluator', description: 'evaluator implementation with a unique `id`.' }],
+        returns: 'disposer removing this evaluator.',
+      },
+      {
+        signature: 'registerIsolation(isolation: AutoresearchWorkspaceIsolation): () => void',
+        description: 'Register a custom workspace isolation provider as a reversible Cordis effect. Restores any previous provider with the same `id` on disposal.',
+        parameters: [{ name: 'isolation', description: 'isolation implementation with a unique `id`.' }],
+        returns: 'disposer removing this isolation provider.',
+      },
+      {
+        signature: 'getEvaluator(id?: string | null): AutoresearchEvaluator',
+        description: 'Resolve the active evaluator for a segment config.',
+        parameters: [{ name: 'id', description: 'optional evaluator id stored on the segment.' }],
+        returns: 'matching evaluator, defaulting to `shell-script`.',
+      },
+      {
+        signature: 'resolveIsolationMode(projectCwd: string, explicit?: IsolationMode | null): IsolationMode',
+        description: 'Resolve the effective isolation mode using precedence: explicit argument > `.auto/config.json` `isolationMode` > plugin `defaultIsolationMode`.',
+        parameters: [{ name: 'projectCwd', description: 'project root holding `.auto/config.json`.' }, { name: 'explicit', description: 'optional caller override.' }],
+        returns: 'effective {@link IsolationMode}.',
+      },
+      {
+        signature: 'getIsolation(id?: string | null): AutoresearchWorkspaceIsolation',
+        description: 'Resolve the active workspace isolation provider for a segment config.',
+        parameters: [{ name: 'id', description: 'optional isolation id (`in-place` or `worktree`).' }],
+        returns: 'matching isolation provider, defaulting to `resolvedConfig.defaultIsolationMode`.',
+      },
+      {
+        signature: 'getWorktreeInfo(projectCwd: string): WorktreeInfo | null',
+        description: 'Inspect the Git worktree status for `projectCwd`\'s effective research directory.',
+        parameters: [{ name: 'projectCwd', description: 'Session project directory.' }],
+        returns: 'worktree snapshot, or `null` when not inside a Git repository.',
+      },
+      {
+        signature: 'async ensureWorktree( agent: Agent, options: { name?: string | undefined; from?: string | undefined; hint?: string | undefined; signal?: AbortSignal | undefined } = {}, ): Promise<WorktreeSessionResult>',
+        description: 'Ensure `agent` works inside an isolated linked Git worktree, delegating to `ctx.worktrees` when mounted and falling back to native `git worktree` otherwise. Synchronizes missing `.auto/` scaffolding from the source checkout into the worktree.',
+        parameters: [{ name: 'agent', description: 'live Agent owning the Session.' }, { name: 'options', description: 'optional worktree name, base revision, goal hint, and abort signal.' }],
+        returns: 'resulting linked worktree metadata and synced `.auto/` file paths.',
+      },
+      {
+        signature: 'async exitWorktree(agent: Agent, signal?: AbortSignal): Promise<WorktreeExitResult>',
+        description: 'Leave the current linked Git worktree and return `agent` to its source checkout. Delegates to `ctx.worktrees.exit` when available and falls back to native inspection otherwise.',
+        parameters: [{ name: 'agent', description: 'live Agent currently inside a linked worktree.' }, { name: 'signal', description: 'optional abort signal.' }],
+        returns: 'metadata for the exited worktree and the checkout returned to.',
+      },
+      {
+        signature: 'async initExperimentForAgent(agent: Agent, input: InitExperimentInput): Promise<Record<string, unknown>>',
+        description: 'Initialize an experiment segment for `agent`, creating or entering a linked Git worktree automatically when effective isolation mode is `worktree`.',
+        parameters: [{ name: 'agent', description: 'live Agent owning the Session.' }, { name: 'input', description: 'segment configuration and optional worktree parameters.' }],
+        returns: 'initialization receipt including worktree metadata when isolated.',
+      },
+      {
+        signature: 'resolveProjectDir(agent: Agent): string',
+        description: 'Resolve the project directory for an agent Session.',
+        parameters: [{ name: 'agent', description: 'live Agent owning the Session.' }],
+        returns: 'absolute Session working directory.',
+      },
+      {
+        signature: 'resolveWorkDir(projectCwd: string): string',
+        description: 'Resolve the effective research directory for a project directory. Honors `.auto/config.json` `workingDir` when it points at an existing directory.',
+        parameters: [{ name: 'projectCwd', description: 'Session project directory.' }],
+        returns: 'effective research directory.',
+      },
+      {
+        signature: 'armSession(sessionId: SessionId): void',
+        description: 'Mark a Session as explicitly armed for `/autoresearch` setup so `init_experiment` may execute before `.auto/log.jsonl` exists.',
+        parameters: [{ name: 'sessionId', description: 'Session id to arm.' }],
+      },
+      {
+        signature: 'isSessionArmed(sessionId: SessionId): boolean',
+        description: 'Check whether a Session was explicitly armed by `/autoresearch`.',
+        parameters: [{ name: 'sessionId', description: 'Session id to check.' }],
+        returns: 'whether the Session is armed.',
+      },
+      {
+        signature: 'isOff(projectCwd: string): boolean',
+        description: 'Check whether auto-resume hints and loop continuation are paused for `projectCwd`.',
+        parameters: [{ name: 'projectCwd', description: 'project root holding `.auto/config.json`.' }],
+        returns: 'whether `autoresearchOff === true`.',
+      },
+      {
+        signature: 'setOff(projectCwd: string, off: boolean): void',
+        description: 'Pause or resume auto-resume hints and loop continuation for `projectCwd`.',
+        parameters: [{ name: 'projectCwd', description: 'project root holding `.auto/config.json`.' }, { name: 'off', description: '`true` to pause, `false` to resume.' }],
+      },
+      {
+        signature: 'maxIterationsFor(projectCwd: string): number',
+        description: 'Read effective `maxIterations` for `projectCwd`.',
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }],
+        returns: 'positive iteration cap.',
+      },
+      {
+        signature: 'failureThresholdFor(projectCwd: string): number',
+        description: 'Read effective `consecutiveFailures` threshold for `projectCwd`.',
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }],
+        returns: 'positive failure threshold.',
+      },
+      {
+        signature: 'getState(projectCwd: string): AutoresearchSessionState',
+        description: 'Reconstruct the current experiment segment state for `projectCwd`.',
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }],
+        returns: 'reconstructed {@link AutoresearchSessionState}.',
+      },
+      {
+        signature: 'initExperiment(projectCwd: string, input: InitExperimentInput): Record<string, unknown>',
+        description: 'Start or advance an experiment segment in `.auto/log.jsonl`.',
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }, { name: 'input', description: 'segment configuration fields.' }],
+        returns: 'initialization receipt with segment number and branch note.',
+      },
+      {
+        signature: 'async runExperiment(projectCwd: string, input: RunExperimentInput): Promise<Record<string, unknown>>',
+        description: 'Execute the benchmark via the active evaluator with drift detection, benchmark lock enforcement, correctness checks, and `before.*` hook execution.',
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }, { name: 'input', description: 'command, repeat count, timeout override, and cancellation signal.' }],
+        returns: 'aggregated benchmark metrics, checks result, output tail, and advisory notes.',
+      },
+      {
+        signature: 'async logExperiment(projectCwd: string, input: LogExperimentInput): Promise<Record<string, unknown>>',
+        description: 'Audit and record an experiment result, committing on `keep` or rolling back on non-`keep` / non-`noop`, then running `.auto/hooks/after.*`.',
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }, { name: 'input', description: 'run status, metrics, description, ASI, constraints, and optional RSI lineage fields.' }],
+        returns: 'recorded run summary with confidence, plateau, doom-loop, and next-action hint.',
+      },
+      {
+        signature: 'async exportDashboard(projectCwd: string): Promise<{ ok: true; file: string; url: string; experiments: number; message: string }>',
+        description: 'Render static HTML and ensure the per-workspace live SSE dashboard is running.',
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }],
+        returns: 'dashboard file path, loopback URL, and experiment count.',
+      },
+      {
+        signature: 'clearExperiments(projectCwd: string): { ok: true; message: string }',
+        description: 'Delete `.auto/log.jsonl` and reset pending checks state, keeping frozen scripts and charter.',
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }],
+        returns: 'reset confirmation message.',
+      },
+      {
+        signature: 'finalizeExperiments(projectCwd: string, spec: FinalizeGroupsSpec): FinalizeResult',
+        description: 'Split kept experiment commits into clean, non-overlapping topic branches.',
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }, { name: 'spec', description: 'inline groups specification.' }],
+        returns: 'created branch names and base metadata.',
+      },
+      {
+        signature: 'finalizeFromFile(projectCwd: string, groupsJsonPath: string): FinalizeResult',
+        description: 'Load a `groups.json` file and split kept experiment commits into topic branches.',
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }, { name: 'groupsJsonPath', description: 'absolute or project-relative path to `groups.json`.' }],
+        returns: 'created branch names and base metadata.',
+      },
+    ],
+  },
+  {
     key: 'auxiliaryModel',
     summary: 'Profile preferences and active declarations for auxiliary tasks.',
     description: 'Profile preferences and active declarations for auxiliary tasks.',
@@ -8107,6 +8278,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ArchiveSessionOptions {\n    readonly stopActivity?: boolean;\n}',
   },
   {
+    name: 'Asi',
+    declaration: 'export interface Asi {\n    hypothesis?: string;\n    next_action_hint?: string;\n    rollback?: string;\n    revisits_run?: number;\n    [key: string]: unknown;\n}',
+  },
+  {
     name: 'AskOptions',
     declaration: 'export interface AskOptions {\n    options?: readonly string[];\n    header?: string;\n    multiSelect?: true;\n}',
   },
@@ -8257,6 +8432,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AutoMergeRequest',
     declaration: 'export type AutoMergeRequest = {\n    readonly enabled: true;\n    readonly method: MergeMethod;\n    readonly headSha: string;\n} | {\n    readonly enabled: false;\n};',
+  },
+  {
+    name: 'AutoresearchEvaluator',
+    declaration: 'export interface AutoresearchEvaluator {\n    readonly id: string;\n    evaluate(request: EvaluatorRequest): Promise<EvaluatorResult>;\n}',
+  },
+  {
+    name: 'AutoresearchResolvedConfig',
+    declaration: 'export interface AutoresearchResolvedConfig {\n    readonly maxIterations: number;\n    readonly consecutiveFailures: number;\n    readonly benchmarkTimeoutMs: number;\n    readonly checksTimeoutMs: number;\n    readonly hookTimeoutMs: number;\n    readonly plateauWindow: number;\n    readonly plateauMinImprovement: number;\n    readonly autoContinue: boolean;\n    readonly maxAutoContinuations: number;\n    readonly defaultIsolationMode: IsolationMode;\n    readonly worktreeDirectory: string;\n    readonly worktreeNamePrefix: string;\n}',
+  },
+  {
+    name: 'AutoresearchSessionState',
+    declaration: 'export interface AutoresearchSessionState {\n    config: LedgerConfig | null;\n    segment: number;\n    runs: LedgerRun[];\n    baseline: number | null;\n    best: number | null;\n    lastRunChecksFailed: boolean;\n    lastRun: LedgerRun | null;\n    totalExperiments: number;\n    consecutiveFailures: number;\n    confidence: Confidence | null;\n    plateau: boolean;\n    maxIterations?: number;\n    failureThreshold: number;\n}',
+  },
+  {
+    name: 'AutoresearchWorkspaceIsolation',
+    declaration: 'export interface AutoresearchWorkspaceIsolation {\n    readonly id: string;\n    isGitRepo(cwd: string): boolean;\n    isDirty(cwd: string): boolean;\n    currentBranch(cwd: string): string;\n    shortHash(cwd: string): string;\n    commit(cwd: string, payload: {\n        description: string;\n        result: unknown;\n    }): string | null;\n    rollback(cwd: string): void;\n    inspectWorktree?(cwd: string): WorktreeInfo | null;\n}',
   },
   {
     name: 'AuxiliarySlotDescriptor',
@@ -8601,6 +8792,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ComputerUseProviderName',
     declaration: 'export type ComputerUseProviderName = Branded<\'ComputerUseProviderName\'>;',
+  },
+  {
+    name: 'Confidence',
+    declaration: 'export interface Confidence {\n    confidence: number;\n    level: \'red\' | \'yellow\' | \'green\';\n}',
+  },
+  {
+    name: 'ConfidenceSnapshot',
+    declaration: 'export interface ConfidenceSnapshot {\n    level: Confidence[\'level\'];\n    value: number;\n}',
   },
   {
     name: 'ConfigInput',
@@ -8975,6 +9174,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DailyScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'daily\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly time: string;\n    readonly timeZone: string;\n    readonly scheduledAt: string;\n}',
   },
   {
+    name: 'DashboardServerManager',
+    declaration: 'export class DashboardServerManager {\n    ensure(workCwd: string, projectCwd: string = workCwd): Promise<{\n        port: number;\n        url: string;\n    }>;\n    broadcast(workCwd: string): void;\n    info(workCwd: string): {\n        url: string;\n    } | null;\n    async closeAll(): Promise<void>;\n}',
+  },
+  {
     name: 'DeepSeekApiKeyHeader',
     declaration: 'export type DeepSeekApiKeyHeader = \'authorization\' | \'x-api-key\';',
   },
@@ -9167,6 +9370,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DiffResultView {\n    card: \'diff\';\n    title?: string;\n    diffs: FileDiff[];\n}',
   },
   {
+    name: 'Direction',
+    declaration: 'export type Direction = \'lower\' | \'higher\';',
+  },
+  {
     name: 'DirectoryEntry',
     declaration: 'export interface DirectoryEntry {\n    name: string;\n    path: string;\n    hidden: boolean;\n}',
   },
@@ -9341,6 +9548,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EpochHeader',
     declaration: 'export interface EpochHeader {\n    config: LlmCallConfig;\n    adapterDefaults?: LlmCallConfigAdapterDefaults;\n    tools?: ToolSchema[];\n    system?: never;\n}',
+  },
+  {
+    name: 'EvaluatorChecksOutcome',
+    declaration: 'export interface EvaluatorChecksOutcome {\n    readonly ran: boolean;\n    readonly failed?: boolean;\n    readonly exit_code?: number | null;\n    readonly duration_ms?: number;\n    readonly output_tail?: string;\n}',
+  },
+  {
+    name: 'EvaluatorRequest',
+    declaration: 'export interface EvaluatorRequest {\n    readonly workCwd: string;\n    readonly projectCwd: string;\n    readonly command: string;\n    readonly metricName: string | undefined;\n    readonly timeoutMs: number;\n    readonly checksTimeoutMs: number;\n    readonly repeat: number;\n    readonly signal?: AbortSignal | undefined;\n}',
+  },
+  {
+    name: 'EvaluatorResult',
+    declaration: 'export interface EvaluatorResult {\n    readonly runs: EvaluatorRunRecord[];\n    readonly exit_code: number | null;\n    readonly signal: NodeJS.Signals | null;\n    readonly duration_ms: number;\n    readonly timed_out: boolean;\n    readonly metrics: Record<string, number>;\n    readonly metric: number | null;\n    readonly checks: EvaluatorChecksOutcome;\n    readonly output_tail: string;\n    readonly log_file: string | null;\n}',
+  },
+  {
+    name: 'EvaluatorRunRecord',
+    declaration: 'export interface EvaluatorRunRecord {\n    readonly run: number;\n    readonly exit_code: number | null;\n    readonly signal: NodeJS.Signals | null;\n    readonly duration_ms: number;\n    readonly timed_out: boolean;\n    readonly metrics: Record<string, number>;\n    readonly metric: number | null;\n}',
   },
   {
     name: 'EventLogOptions',
@@ -9541,6 +9764,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'FileUploadValue',
     declaration: 'export interface FileUploadValue {\n    readonly receiptId: FileUploadReceiptId;\n    readonly file: FileAttachmentRef;\n}',
+  },
+  {
+    name: 'FinalizeGroup',
+    declaration: 'export interface FinalizeGroup {\n    title: string;\n    body?: string;\n    last_commit: string;\n    slug: string;\n}',
+  },
+  {
+    name: 'FinalizeGroupsSpec',
+    declaration: 'export interface FinalizeGroupsSpec {\n    base?: string;\n    goal?: string;\n    groups: FinalizeGroup[];\n}',
+  },
+  {
+    name: 'FinalizeResult',
+    declaration: 'export interface FinalizeResult {\n    ok: true;\n    branches: string[];\n    base: string;\n    goal: string;\n    originalBranch: string;\n    mergeBase: string;\n}',
   },
   {
     name: 'FinishReason',
@@ -10623,6 +10858,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type IndexInjectionPlacement = \'head\' | \'body\';',
   },
   {
+    name: 'InitExperimentInput',
+    declaration: 'export interface InitExperimentInput {\n    name?: string | undefined;\n    metricName: string;\n    metricUnit?: string | undefined;\n    direction?: Direction | undefined;\n    isolationMode?: IsolationMode | undefined;\n    evaluator?: string | undefined;\n    worktreeName?: string | undefined;\n    worktreeFrom?: string | undefined;\n    signal?: AbortSignal | undefined;\n}',
+  },
+  {
     name: 'InspectOptions',
     declaration: 'export interface InspectOptions {\n    readonly registry?: Registry;\n}',
   },
@@ -10665,6 +10904,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'InvokeRemoteRequest',
     declaration: 'export interface InvokeRemoteRequest {\n    readonly namespace: string;\n    readonly method: string;\n    readonly args: Readonly<Record<string, unknown>>;\n    readonly uplink?: AsyncIterable<unknown>;\n    readonly uplinkWindow?: RemoteUplinkWindow | undefined;\n    readonly peer: PeerScope;\n    readonly signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'IsolationMode',
+    declaration: 'export type IsolationMode = \'in-place\' | \'worktree\';',
   },
   {
     name: 'JobAppendOptions',
@@ -10815,6 +11058,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n    readonly layout?: \'single\' | \'per-record\';\n    readonly compatibleVersions?: readonly number[];\n}',
   },
   {
+    name: 'LedgerConfig',
+    declaration: 'export interface LedgerConfig {\n    type: \'config\';\n    segment: number;\n    name: string;\n    metricName: string;\n    metricUnit?: string;\n    direction: Direction;\n    createdAt?: string;\n    isolationMode?: IsolationMode;\n    evaluator?: string;\n}',
+  },
+  {
+    name: 'LedgerRun',
+    declaration: 'export interface LedgerRun {\n    type: \'run\';\n    run: number;\n    segment?: number;\n    status: RunStatus;\n    metric: number | null;\n    metrics?: Record<string, number>;\n    description?: string;\n    commit?: string | null;\n    checksFailed?: boolean;\n    failedGuard?: boolean;\n    confidence?: ConfidenceSnapshot | null;\n    asi?: Asi | null;\n    timestamp?: string;\n    parentRunId?: number | null;\n    worktree?: string | null;\n    branch?: string | null;\n    agentSessionId?: string | null;\n    evaluator?: string | null;\n    config?: LedgerConfig | null;\n}',
+  },
+  {
     name: 'ListBundlesOptions',
     declaration: 'export interface ListBundlesOptions {\n    readonly names?: readonly string[];\n}',
   },
@@ -10925,6 +11176,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'LocalizedText',
     declaration: 'export type LocalizedText = string | {\n    readonly en: string;\n    readonly [locale: string]: string;\n};',
+  },
+  {
+    name: 'LogExperimentInput',
+    declaration: 'export interface LogExperimentInput {\n    status: RunStatus;\n    description: string;\n    metric?: number | null | undefined;\n    metrics?: Record<string, number> | undefined;\n    asi?: Asi | undefined;\n    constraints?: MetricConstraint[] | undefined;\n    commit?: string | null | undefined;\n    parentRunId?: number | null | undefined;\n    worktree?: string | null | undefined;\n    branch?: string | null | undefined;\n    agentSessionId?: string | null | undefined;\n    evaluator?: string | null | undefined;\n}',
   },
   {
     name: 'LogExporterOptions',
@@ -11249,6 +11504,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MessageSourceMap',
     declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n    };\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n    \'system-prompt\': SystemPromptMessageSource;\n}',
+  },
+  {
+    name: 'MetricConstraint',
+    declaration: 'export interface MetricConstraint {\n    name: string;\n    maxPct: number;\n}',
   },
   {
     name: 'MissingSessionWorktree',
@@ -12239,8 +12498,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RRuleScheduleRecord {\n    readonly kind: \'rrule\';\n    readonly id: ScheduleId;\n    readonly title: string;\n    readonly prompt: string;\n    readonly rrule: string;\n    readonly scheduledAt: string;\n}',
   },
   {
+    name: 'RunExperimentInput',
+    declaration: 'export interface RunExperimentInput {\n    command: string;\n    timeoutSeconds?: number | undefined;\n    repeat?: number | undefined;\n    signal?: AbortSignal | undefined;\n}',
+  },
+  {
     name: 'RunnerFailureRule',
     declaration: 'export interface RunnerFailureRule {\n    allowedExitCodes?: readonly number[];\n    fatalSignatures: readonly string[];\n    informationalLines?: readonly string[];\n}',
+  },
+  {
+    name: 'RunStatus',
+    declaration: 'export type RunStatus = \'keep\' | \'discard\' | \'crash\' | \'checks_failed\' | \'noop\';',
   },
   {
     name: 'SampleRequest',
@@ -14991,12 +15258,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorktreeCleanup {\n    readonly revision: number;\n    readonly status: \'scheduled\' | \'retained\' | \'removed\' | \'failed\';\n}',
   },
   {
+    name: 'WorktreeExitResult',
+    declaration: 'export interface WorktreeExitResult {\n    readonly path: string;\n    readonly branch: string;\n    readonly repositoryRoot: string;\n    readonly backend: \'dsh-worktree\' | \'git-worktree\';\n}',
+  },
+  {
+    name: 'WorktreeInfo',
+    declaration: 'export interface WorktreeInfo {\n    readonly path: string;\n    readonly repositoryRoot: string;\n    readonly isLinkedWorktree: boolean;\n    readonly branch: string;\n    readonly commit: string;\n}',
+  },
+  {
     name: 'WorktreeRemoteBranches',
     declaration: 'export interface WorktreeRemoteBranches {\n    readonly name: string;\n    readonly repository: string | null;\n    readonly branches: readonly WorktreeBaseBranch[];\n}',
   },
   {
     name: 'WorktreeRemoteDefault',
     declaration: 'export interface WorktreeRemoteDefault extends WorktreeBaseBranch {\n    readonly remote: string;\n}',
+  },
+  {
+    name: 'WorktreeSessionResult',
+    declaration: 'export interface WorktreeSessionResult {\n    readonly path: string;\n    readonly branch: string;\n    readonly baseCommit?: string;\n    readonly repositoryRoot: string;\n    readonly created: boolean;\n    readonly backend: \'dsh-worktree\' | \'git-worktree\' | \'existing\';\n    readonly syncedFiles: readonly string[];\n}',
   },
   {
     name: 'WorktreeSource',

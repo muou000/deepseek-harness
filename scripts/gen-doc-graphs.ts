@@ -360,6 +360,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Streams one panel state per followed Session: Git inspection using Session permissions, the recognized code host and its sign-in, and the bound change requests with polled status.',
   },
   {
+    key: 'autoresearch',
+    pkg: '@muou000/dsh-autoresearch',
+    title: 'Experiment evaluation and isolation',
+    mode: 'seam',
+    implementations: ['@muou000/dsh-autoresearch'],
+    note: 'Registers evaluators and isolation providers. The bundled providers run shell benchmarks and keep or revert changes in place or in a linked Git worktree.',
+  },
+  {
     key: 'worktrees',
     pkg: 'experimental-worktree',
     title: 'Git worktree creation',

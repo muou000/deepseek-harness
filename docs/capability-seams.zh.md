@@ -81,6 +81,8 @@ flowchart LR
   svc_forge_viewer["ctx.forge.viewer<br/>Signed-in user change request lists"]
   svc_forgeSession["ctx.forgeSession<br/>Session change request bindings"]
   svc_forgePanel["ctx.forgePanel<br/>Forge panel Remote"]
+  pkg__muou000_dsh_autoresearch["@muou000/dsh-autoresearch"]
+  svc_autoresearch["ctx.autoresearch<br/>Experiment evaluation and isolation"]
   pkg_experimental_worktree["experimental-worktree"]
   svc_worktrees["ctx.worktrees<br/>Git worktree creation"]
   pkg_experimental_tool_worktree["experimental-tool-worktree"]
@@ -400,6 +402,7 @@ flowchart LR
   svc_cordisInspect["ctx.cordisInspect<br/>Dynamic Cordis inspect registry"]
   pkg_experimental_liveshare["experimental-liveshare"]
   svc_liveshareShares["ctx.liveshareShares<br/>Owner share management Remote"]
+  pkg__muou000_dsh_autoresearch --> svc_autoresearch
   pkg_action_cards --> svc_actionCards
   pkg_agent --> svc_agents
   pkg_agent_default_model --> svc_agentDefaultModel
@@ -872,6 +875,7 @@ flowchart LR
 | `ctx.forge.viewer` | `service` | [`experimental-forge`](../packages/experimental/forge) | - | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | 列出能读取当前登录用户变更请求列表的提供方，并读取这些列表及其数量。 |
 | `ctx.forgeSession` | `service` | [`experimental-forge-session`](../packages/experimental/forge-session) | - | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | Session 投影从 shell 结果与绑定记录派生绑定，并把不含状态的 URL 发布给客户端；推送结果触发按 head 分支的发现，Session 监听方通过 forge 注册表轮询已绑定的变更请求。 |
 | `ctx.forgePanel` | `service` | [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | - | - | 为每个被跟随的 Session 推送一份面板状态：使用 Session 权限进行的 Git 检查、识别出的代码托管平台及其登录状态，以及带轮询状态的已绑定变更请求。 |
+| `ctx.autoresearch` | `seam` | `@muou000/dsh-autoresearch` | `@muou000/dsh-autoresearch` | - | - | 注册评估器和隔离策略。内置实现运行 Shell 基准测试，在原目录或独立 Git 工作树中保留或回滚改动。 |
 | `ctx.worktrees` | `seam` | [`experimental-worktree`](../packages/experimental/worktree) | [`experimental-worktree`](../packages/experimental/worktree) | [`experimental-tool-worktree`](../packages/experimental/tool-worktree), [`client-ui-worktree`](../packages/experimental/client-ui-worktree), [`experimental-client-ui-forge`](../packages/experimental/client-ui-forge) | - | 显式实验组合从固定的本地提交创建工作树，并负责新 Session 起始工作树的请求、创建与恢复。检出目录与共享 Git 元数据受现有写权限约束；工作目录服务拥有创建后的 Session 目录。 |
 | `ctx.worktreeUi` | `service` | [`client-ui-worktree`](../packages/experimental/client-ui-worktree) | - | - | - | 从 `ctx.worktrees` 为每个被跟随的 Session 推送工作树状态，把新建会话选项的请求和创建卡片的操作转给该服务，并让进入下一轮队列的消息等待所请求的工作树。 |
 | `ctx.execHosts` | `seam` | [`exec-host`](../packages/experimental/exec-host) | [`exec-host-ssh`](../packages/experimental/exec-host-ssh), [`exec-host-ssh-config`](../packages/experimental/exec-host-ssh-config), [`exec-host-local`](../packages/experimental/exec-host-local) | - | - | 提供方提供稳定的句柄、显示名称和传输方式。注册表通过选定句柄，使用同一套协议执行每次运行。 |

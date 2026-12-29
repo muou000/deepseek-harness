@@ -137,6 +137,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   sessionProjections: 'session-projection.md',
   workingDirectory: 'working-directory.md',
   worktrees: 'worktrees.md',
+  autoresearch: 'worktrees.md',
   worktreeUi: 'worktrees.md',
   execHosts: 'exec-host.md',
   execHostPolicy: 'tools.md',
@@ -369,6 +370,19 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
  * appear on more than one page.
  */
 export const LINK_MAP: Readonly<Record<string, string>> = {
+  AutoresearchSessionState: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  AutoresearchResolvedConfig: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  AutoresearchEvaluator: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  AutoresearchWorkspaceIsolation: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  IsolationMode: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  WorktreeInfo: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  WorktreeSessionResult: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  WorktreeExitResult: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  InitExperimentInput: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  RunExperimentInput: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  LogExperimentInput: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  FinalizeGroupsSpec: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
+  FinalizeResult: '../../packages/experimental/autoresearch/README.md#rsi-extension-seams',
   DeviceAttributeKey: '../../packages/host/device-hub/README.md#add-device-attributes',
   DeviceAttributeMap: '../../packages/host/device-hub/README.md#add-device-attributes',
   DeviceAttributeOptions: '../../packages/host/device-hub/README.md#add-device-attributes',

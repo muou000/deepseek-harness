@@ -1,0 +1,64 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/autoresearch/README.md
+/:
+  en: 73fe48ab2a4285c2
+  zh: c7964c63426f38c6
+/muou000-dsh-autoresearch:
+  en: 67afa38cee25def1
+  zh: 22e4a644ae656254
+/muou000-dsh-autoresearch/summary:
+  en: 60ea4c2fc85fc3bd
+  zh: 84b1bf6e71d9ad74
+/muou000-dsh-autoresearch/table-of-contents:
+  en: 4b6080ff6bfb4fd1
+  zh: f83d41d9adfb0a04
+/muou000-dsh-autoresearch/use-this-package:
+  en: 6d2b75790d080ecf
+  zh: 22bf5168e0a60432
+/muou000-dsh-autoresearch/use-this-package/native-tools:
+  en: fcbbf01ab4b91480
+  zh: ca325e9a0c1eb87e
+/muou000-dsh-autoresearch/use-this-package/slash-command:
+  en: ec1149f24b381a64
+  zh: b814ba4e413ec16c
+/muou000-dsh-autoresearch/configuration:
+  en: affd3524feeffc47
+  zh: 8650d9db4125e14b
+/muou000-dsh-autoresearch/rsi-extension-seams:
+  en: 4874ea09930a70fa
+  zh: 9f1446886f82c56a
+/muou000-dsh-autoresearch/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/muou000-dsh-autoresearch/model-experience/experiment-tools:
+  en: b9bf4887a5377d52
+  zh: d677a47eee24f2d9
+/muou000-dsh-autoresearch/model-experience/experiment-tools/what-the-model-sees:
+  en: c97fcf2a51f30a7d
+  zh: 2abf81b6084b376b
+/muou000-dsh-autoresearch/model-experience/experiment-tools/token-effect:
+  en: 7913c7c9304b85a6
+  zh: ce0d62fac3282029
+/muou000-dsh-autoresearch/model-experience/experiment-tools/kv-cache-effect:
+  en: 6b3d6feba34c26c6
+  zh: 5041a330348cdd0c
+/muou000-dsh-autoresearch/model-experience/ledger-summaries-and-continuation:
+  en: 7dc27014b3047819
+  zh: d02b0c65e0ad85b9
+/muou000-dsh-autoresearch/model-experience/ledger-summaries-and-continuation/what-the-model-sees:
+  en: 617e6cdabd3227d0
+  zh: d37a44f26b071d18
+/muou000-dsh-autoresearch/model-experience/ledger-summaries-and-continuation/token-effect:
+  en: a3ebd9a48811cf98
+  zh: f41ff1c388b4a2de
+/muou000-dsh-autoresearch/model-experience/ledger-summaries-and-continuation/kv-cache-effect:
+  en: 6320d5b19807ff31
+  zh: c2b9a94eda3de191
+/muou000-dsh-autoresearch/known-limitations-and-deferred-work:
+  en: 932dea3d99f1254f
+  zh: 7f9d5d71fc055413
+/muou000-dsh-autoresearch/known-limitations-and-deferred-work/dev-note:
+  en: 279d01435256cd2a
+  zh: 83780964e5de2f54

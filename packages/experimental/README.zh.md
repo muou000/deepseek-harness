@@ -43,6 +43,8 @@ kind: "package-group"
 | [`session-auto-resume`](session-auto-resume/README.zh.md) | 可选继续被 Host 重启中断的会话，并提供 Web 恢复卡片 | `ctx.sessionAutoResume` |
 | [`terminal-bundle`](terminal-bundle/README.zh.md) | 可选全局持久终端工具 | — |
 | [`badge-skill-bundle`](badge-skill-bundle/README.zh.md) | 可选 powered-by-dsh 徽章技能 | — |
+| [`autoresearch`](autoresearch/README.zh.md) | 按指标自主迭代实验，提供工具、保护规则、命令、技能和 RSI 扩展接口 | `ctx.autoresearch` |
+| [`autoresearch-bundle`](autoresearch-bundle/README.zh.md) | 可选的自主实验循环插件包 | — |
 | [`session-titles-bundle`](session-titles-bundle/README.zh.md) | 随对话中人类提示更新的可选标题 | — |
 | [`hook-protocol`](hook-protocol/README.zh.md) | 钩子桥接的通信类型与持久事件 | — |
 | [`hooks-claude-code`](hooks-claude-code/README.zh.md) | Claude Code 钩子桥接 | — |
