@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Experimentação autônoma",
+    "description": "Repete experimentos de forma autônoma com base em métricas, com medidas de segurança, painéis e pontos de extensão para RSI.",
+    "detail": "docs/DETAIL.md"
+  }
+}

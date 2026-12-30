@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Expérimentation autonome",
+    "description": "Répète les expériences de façon autonome selon les indicateurs, avec des garde-fous, des tableaux de bord et des points d’extension pour RSI.",
+    "detail": "docs/DETAIL.md"
+  }
+}
