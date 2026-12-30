@@ -16,6 +16,21 @@ function expectRoundTrip(file: string, text: string, scoped: string, lines: numb
   expect(rescopeText(scoped, file, true)).toEqual({ text, lines })
 }
 
+it.each([
+  'packages/boot/app-boot/tests/cordis-alias-resolution.spec.ts',
+  'packages/client/web/src/platform.ts',
+  'packages/client/web/src/seed.ts',
+  'packages/client/web/tests/seed.client.spec.ts',
+  'packages/typert/generator/src/compiler/analyzer.ts',
+  'packages/util/official-bundles/src/cordis-aliases.ts',
+  'packages/util/official-bundles/tests/cordis-aliases.spec.ts',
+])('keeps Cordis alias data but rewrites imports in %s', (file) => {
+  const data = "const names = ['cordis', '@deepseek-ai/cordis']"
+  expectRoundTrip(file, `${data}
+import 'cordis'`, `${data}
+import '@deepseek-ai/cordis'`, 1)
+})
+
 it('lists the complete eligible corpus when tracked paths exceed one MiB', () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-rescope-paths-'))
   // A Git hook or `git rebase -x` exports these; inherited, they would point the fixture at the caller's repository.

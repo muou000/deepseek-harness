@@ -59,7 +59,7 @@ describe('Web shell seed', () => {
       staticModules: seeded,
       loadBundle: (loaded) => {
         if (loaded !== url) throw new Error(`unexpected bundle ${loaded}`)
-        target.load({ id: 'consumer', factory: require => ({ upstream: require('cordis'), published: require('@deepseek-ai/cordis') }) })
+        target.load({ id: 'consumer', factory: loadSeed => ({ upstream: loadSeed('cordis'), published: loadSeed('@deepseek-ai/cordis') }) })
         return Promise.resolve()
       },
     })
