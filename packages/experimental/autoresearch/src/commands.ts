@@ -75,7 +75,8 @@ function renderWorktreeStatus(ctx: Context, projectCwd: string): string {
     lines.push('Registered worktrees:')
     for (const entry of registered) {
       const marker = entry.path === wtInfo.path ? '*' : '-'
-      const label = entry.branch ? `[${entry.branch}]` : entry.bare ? '[bare]' : '[detached]'
+      let label = entry.bare ? '[bare]' : '[detached]'
+      if (entry.branch) label = `[${entry.branch}]`
       lines.push(`  ${marker} ${entry.path} ${label}`)
     }
   }
@@ -219,25 +220,24 @@ async function handleAutoresearchCommand(ctx: Context, invocation: CommandInvoca
       }
     }
 
-    const promptText = canResume
+    const initStep = requestedMode === 'in-place'
+      ? '3. Call `init_experiment` with `isolation_mode: "in-place"`, run a baseline pass, log it, and start iterating.'
+      : '3. Call `init_experiment`, run a baseline pass, log it, and start iterating.'
+    const steps = canResume
       ? [
         'Enter autoresearch mode and RESUME the active experiment session:',
         '1. Read `.auto/prompt.md` and the current ledger summary.',
         '2. Continue the loop: one focused change → `run_experiment` → `log_experiment` (`keep`/`discard`/`crash`/`checks_failed`).',
         '3. Respect frozen benchmark files (`.auto/measure.*`, `.auto/checks.*`).',
-        worktreeNote,
-        goal ? `\nAdditional context: ${goal}` : '',
-      ].filter(Boolean).join('\n')
+      ]
       : [
         'Enter autoresearch mode and SET UP a new experiment session:',
         '1. Load the `autoresearch` skill for the setup protocol.',
         '2. Pick a mechanical metric (`METRIC name=value`), create frozen `.auto/measure.mjs` (or `.sh`/`.ps1`), optional `.auto/checks.*`, and write `.auto/prompt.md`.',
-        requestedMode === 'in-place'
-          ? '3. Call `init_experiment` with `isolation_mode: "in-place"`, run a baseline pass, log it, and start iterating.'
-          : '3. Call `init_experiment`, run a baseline pass, log it, and start iterating.',
-        worktreeNote,
-        goal ? `\nGoal: ${goal}` : '',
-      ].filter(Boolean).join('\n')
+        initStep,
+      ]
+    const goalLabel = canResume ? 'Additional context' : 'Goal'
+    const promptText = [...steps, worktreeNote, goal ? `\n${goalLabel}: ${goal}` : ''].filter(Boolean).join('\n')
 
     invocation.agent.followup(createUserMessage({
       content: [{ type: 'text', text: promptText }],

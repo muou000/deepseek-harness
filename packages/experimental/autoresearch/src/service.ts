@@ -22,6 +22,7 @@ import { createInPlaceGitIsolation } from './git.ts'
 import {
   appendLedgerEntry,
   confidenceForSegment,
+  deltaFor,
   patchSessionConfig,
   readSessionConfig,
   rebuildState,
@@ -745,9 +746,12 @@ export class AutoresearchService extends Service {
       )
     }
     const drift = checkBenchmarkDrift(projectCwd, workCwd)
-    const driftWarn = drift.drift
-      ? `benchmark_drift: ${drift.reason === 'measure' ? 'measure script' : 'checks script'} ${drift.deleted ? 'was deleted' : 'changed'} since session start, so metrics are no longer comparable. Start a new segment (init_experiment) or confirm the change.`
-      : null
+    let driftWarn: string | null = null
+    if (drift.drift) {
+      const script = drift.reason === 'measure' ? 'measure script' : 'checks script'
+      const change = drift.deleted ? 'was deleted' : 'changed'
+      driftWarn = `benchmark_drift: ${script} ${change} since session start, so metrics are no longer comparable. Start a new segment (init_experiment) or confirm the change.`
+    }
     const rawCommand = input.command.trim()
     if (!rawCommand) {
       throw new AutoresearchError('command is required', 'AUTORESEARCH_INVALID_ARGS')
@@ -901,12 +905,12 @@ export class AutoresearchService extends Service {
         'AUTORESEARCH_WORKTREE_REQUIRED',
       )
     }
-    const resolvedWorktree = input.worktree !== undefined
-      ? input.worktree
-      : (wtInfo?.isLinkedWorktree ? formatWorktreeRef(wtInfo.path, wtInfo.repositoryRoot) : undefined)
-    const resolvedBranch = input.branch !== undefined
-      ? input.branch
-      : (wtInfo?.isLinkedWorktree && wtInfo.branch ? wtInfo.branch : undefined)
+    let resolvedWorktree = input.worktree
+    let resolvedBranch = input.branch
+    if (wtInfo?.isLinkedWorktree) {
+      if (resolvedWorktree === undefined) resolvedWorktree = formatWorktreeRef(wtInfo.path, wtInfo.repositoryRoot)
+      if (resolvedBranch === undefined && wtInfo.branch) resolvedBranch = wtInfo.branch
+    }
     let commit: string | null = input.commit ?? null
     if (status === 'keep') {
       const hash = isolation.commit(workCwd, {
@@ -960,9 +964,7 @@ export class AutoresearchService extends Service {
 
     const baseline = nextState.baseline
     const best = nextState.best
-    const delta = metric != null && baseline != null
-      ? (metric - baseline) * (nextState.config?.direction === 'higher' ? 1 : -1)
-      : null
+    const delta = deltaFor(nextState, metric)
     const doom = detectDoomLoop(nextState.runs)
     const revisitWorthy = state.runs.some((r) => {
       if (r.status !== 'discard' && r.status !== 'checks_failed') return false

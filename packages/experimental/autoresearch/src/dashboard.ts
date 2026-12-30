@@ -109,7 +109,8 @@ function renderBody(state: SessionState, live: boolean): string {
   const rows = state.runs
     .map((r, i) => {
       const delta = deltaFor(state, r.metric)
-      const deltaText = delta == null ? '—' : `${delta >= 0 ? '+' : ''}${fmtMetric(delta)}`
+      const sign = delta != null && delta >= 0 ? '+' : ''
+      const deltaText = delta == null ? '—' : `${sign}${fmtMetric(delta)}`
       const improved = delta != null && delta > 0
       const cls = statusClass(r.status)
       const revisits = r.asi?.revisits_run

@@ -9,6 +9,7 @@ import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { median, parseMetricLines } from './experiment.ts'
+import { formatOutput } from './html.ts'
 import { appendLedgerEntry, readSessionConfig, patchSessionConfig } from './ledger.ts'
 import { findChecksScript, findIterationHook, findMeasureScript } from './paths.ts'
 import type {
@@ -140,14 +141,7 @@ export function truncateTail(
   maxLines: number = LLM_MAX_LINES,
   maxBytes: number = LLM_MAX_BYTES,
 ): string {
-  const raw = typeof text === 'string'
-    ? text
-    : text == null
-      ? ''
-      : typeof text === 'number' || typeof text === 'boolean'
-        ? String(text)
-        : JSON.stringify(text)
-  const lines = raw.split('\n')
+  const lines = formatOutput(text).split('\n')
   let out = lines.slice(-maxLines).join('\n')
   if (Buffer.byteLength(out, 'utf8') > maxBytes) {
     out = Buffer.from(out, 'utf8').subarray(0, maxBytes).toString('utf8')
