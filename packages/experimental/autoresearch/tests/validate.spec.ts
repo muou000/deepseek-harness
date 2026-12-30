@@ -24,9 +24,29 @@ describe('validateLedger', () => {
     expect(validateLedger(rows, cfg)).toEqual([])
   })
 
-  it('flags keep without improvement and unguarded discarded improvement', () => {
-    expect(validateLedger([run(1), run(2, { metric: 100 })], cfg)[0]?.code).toBe('keep_without_improvement')
-    expect(validateLedger([run(1), run(2, { status: 'discard', metric: 90, commit: null })], cfg)[0]?.code).toBe('discarded_improvement')
+  it('allows better discards without retaining them', () => {
+    const rows = [run(1), run(2, { status: 'discard', metric: 70, commit: null })]
+    expect(validateLedger([...rows, run(3, { metric: 90 })], cfg)).toEqual([])
+    expect(validateLedger([...rows, run(3)], cfg)[0]?.code).toBe('keep_without_improvement')
+  })
+
+  it('requires the first keep to beat the noop baseline, not a later remeasurement', () => {
+    const baseline = run(1, { status: 'noop', commit: null })
+    const repeat = run(2, { status: 'noop', metric: 50, commit: null })
+    expect(validateLedger([baseline, repeat, run(3, { metric: 90 })], cfg)).toEqual([])
+    expect(validateLedger([baseline, run(2)], cfg)[0]?.code).toBe('keep_without_improvement')
+    const higher = { ...cfg, direction: 'higher' as const }
+    expect(validateLedger([baseline, run(2, { metric: 90 })], higher)[0]?.code).toBe('keep_without_improvement')
+  })
+
+  it('resets numbering, direction and the retained value at each config row', () => {
+    const rows = [
+      run(1, { metric: 10 }),
+      { type: 'config', segment: 2, name: 'score', metricName: 'score', direction: 'higher' } as const,
+      run(1, { segment: 2, metric: 2 }),
+      run(2, { segment: 2, metric: 3 }),
+    ]
+    expect(validateLedger(rows, cfg)).toEqual([])
   })
 
   it('flags event order, segment mismatch, missing config, and commit mismatch', () => {

@@ -1,34 +1,29 @@
-# Loop protocol
+# Trial protocol
 
-The contract for one experiment iteration and its failure modes in DeepSeek Harness.
+Compare each candidate with the best retained value in the current segment, starting with the measured baseline. Keep the workload, inputs, and repetition count comparable.
 
-## One iteration
+## Read the measurement
 
-1. **Review**: check the injected ledger memory and `git log --oneline -5`. Review `.auto/prompt.md` "What's Been Tried" and prior `asi.rollback` reasons before choosing the next hypothesis.
-2. **Hypothesis**: state one focused idea. Prefer `asi.next_action_hint` from the previous `log_experiment` when helpful.
-3. **Modify**: make one logical change inside the agreed scope.
-4. **Run**: call `run_experiment`. Only `.auto/measure.*` runs when present.
-5. **Decide**:
-   - improved and checks passed → `log_experiment` with `status: "keep"` (auto-commits `experiment: <desc>`).
-   - equal or worse → `status: "discard"` (reverts working tree, keeps `.auto/`).
-   - non-zero exit or timeout → `status: "crash"` (metric stored as `null`, reverts working tree).
-   - checks failed → `status: "checks_failed"` (never keep; reverts working tree).
-   - no change made → `status: "noop"`.
-6. **Log**: pass `asi: { hypothesis, next_action_hint, rollback }` so learnings survive reverts.
-7. **Repeat** until iteration cap, consecutive failure threshold, or plateau.
+The built-in evaluator stops at the first nonzero exit, timeout, or missing finite primary metric. Do not average partial results. For a successful group, use the returned median. Optional checks run once after all samples pass. `duration_ms` sums the time spent on the samples that ran; `checks.duration_ms` reports check time separately.
 
-## Noise and confidence
+## Record a decision
 
-- For noisy metrics, run `run_experiment` with `repeat: 3` and log the returned `median_metric`.
-- `red`/`yellow` MAD confidence improvements are directional: re-measure before stacking major refactors.
-- When `plateau: true` (trailing 5 valid runs improved < 1%), confirm with `repeat: 3`, start a new segment via `init_experiment`, or wrap up.
+Use the returned `outcome` to choose a status. Call `log_experiment` before making another change. State the change in `description` and any reason for rejecting it in `asi.rollback`. Put extra observations in `asi`, not `metrics`. For a `keep` with `constraints`, the evaluator must measure each constrained metric for both the baseline and the candidate.
 
-## Failure handling
+| Result | Status | Effect |
+|---|---|---|
+| Benchmark error, timeout, or missing primary metric | `crash` | Roll back the candidate. |
+| Benchmark passed but the check ran and failed | `checks_failed` | Roll back even if the metric improved. |
+| Successful measurement without a code change | `noop` | Record the baseline or remeasurement without a commit. |
+| Strict improvement with passing checks and acceptable trade-offs | `keep` | Commit the candidate. |
+| Any other successful trial, including an improvement rejected for complexity or a secondary regression | `discard` | Roll back the candidate. |
 
-| Symptom | Handling |
-|---|---|
-| benchmark crashes | log `crash` (rolls back), inspect `output_tail` or `log_file` |
-| checks fail | log `checks_failed` (rolls back), never keep |
-| benchmark hangs | process tree killed at timeout (`taskkill` on Windows, process-group kill on POSIX); log `crash` |
-| iteration cap reached | stop and summarize, or call `init_experiment` for a new segment |
-| benchmark drift | start a new segment with `init_experiment` or confirm with the user |
+`noop` neither consumes an iteration nor resets consecutive failures. A discarded improvement does not become the best result. If you revisit a rejected idea, explain what changed and optionally record the prior run in `asi.revisits_run`.
+
+## Recover or stop
+
+- On a benchmark or check failure, inspect the corresponding output before retrying. A tool error without a measurement is not a `crash` to log.
+- If a measurement is missing, stale, or belongs to another session, verify the checkout and measure the intended candidate again. Never reuse numbers from the ledger.
+- If a frozen file changes, both running and logging are blocked. Stop and investigate. Do not edit hashes or overwrite a user change. A deliberately changed benchmark needs a new segment and baseline.
+- If Git fails, inspect the working tree and the ledger before retrying. Do not assume that a commit or rollback succeeded.
+- Stop at the target, iteration cap, consecutive failure limit, plateau, or explicit finish. Do not run a confirmation trial in a stopped segment.

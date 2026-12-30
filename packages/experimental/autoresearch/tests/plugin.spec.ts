@@ -21,6 +21,7 @@ function createRepo(): string {
   execFileSync('git', ['init', '-b', 'main'], { cwd: repo, stdio: 'ignore' })
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo, stdio: 'ignore' })
   execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: repo, stdio: 'ignore' })
+  execFileSync('git', ['config', 'core.autocrlf', 'false'], { cwd: repo, stdio: 'ignore' })
   writeFileSync(join(repo, '.gitignore'), '.auto/\nautoresearch-dashboard.html\n', 'utf8')
   writeFileSync(join(repo, 'factor.txt'), '10\n', 'utf8')
   mkdirSync(join(repo, '.auto'), { recursive: true })
@@ -161,7 +162,7 @@ describe('autoresearch Cordis plugin', () => {
     const repo = createRepo()
     const { ctx, tools, guards, commands, skillProviders, getCwd, setCwd } = createHarness(repo)
     const { agent, steered } = fakeAgent(ctx, repo)
-    const scope = await ctx.plugin(autoresearch, { maxIterations: 10, maxAutoContinuations: 2 })
+    const scope = await ctx.use(autoresearch, { maxIterations: 10, maxAutoContinuations: 2 })
 
     try {
       expect([...tools.keys()].sort()).toEqual([...api.AUTORESEARCH_TOOL_NAMES].sort())
@@ -178,19 +179,8 @@ describe('autoresearch Cordis plugin', () => {
       )
       expect(preDeny.kind).toBe('deny')
 
-      // Frozen file guard blocks mutating tools across write/edit/str_replace_editor/apply_patch.
-      for (const exec of [
-        { name: 'write', arguments: { file_path: '.auto/measure.mjs', content: 'x' }, agent },
-        { name: 'edit', arguments: { file_path: '.auto/checks.sh', old_string: 'a', new_string: 'b' }, agent },
-        { name: 'str_replace_editor', arguments: { command: 'str_replace', path: '.auto/measure.mjs' }, agent },
-        { name: 'apply_patch', arguments: { input: '*** Begin Patch\n*** Update File: .auto/measure.mjs\n@@\n-1\n+2\n*** End Patch' }, agent },
-      ]) {
-        expect(guards.some(g => g(exec as ToolExecution) !== undefined)).toBe(true)
-      }
-      // View and normal files remain allowed.
-      expect(guards.some(g => g({ name: 'str_replace_editor', arguments: { command: 'view', path: '.auto/measure.mjs' }, agent } as ToolExecution) !== undefined)).toBe(false)
-      expect(guards.some(g => g({ name: 'write', arguments: { file_path: 'factor.txt', content: '5\n' }, agent } as ToolExecution) !== undefined)).toBe(false)
-
+      // Setup creates the scripts before the new segment locks their contents.
+      expect(guards.some(g => g({ name: 'write', arguments: { file_path: '.auto/measure.mjs' }, agent } as ToolExecution))).toBe(false)
       // Default init_experiment creates and enters a linked worktree and syncs .auto/measure.mjs.
       const execCtx = { agent, signal: new AbortController().signal }
       const initRes = await tools.get('init_experiment')!.execute({ name: 'perf', metric_name: 'time_ms', direction: 'lower' }, execCtx as never) as {
@@ -203,10 +193,23 @@ describe('autoresearch Cordis plugin', () => {
       expect(initRes.ok).toBe(true)
       expect(initRes.segment).toBe(1)
       expect(initRes.isolation_mode).toBe('worktree')
-      expect(initRes.branch).toMatch(/^autoresearch-perf-[0-9a-f]{4}$/)
+      expect(initRes.branch).toMatch(/^autoresearch-[0-9a-f]{8}$/)
       expect(api.sameCanonicalPath(getCwd(), repo)).toBe(false)
       expect(api.isLinkedWorktree(getCwd())).toBe(true)
       expect(existsSync(join(getCwd(), '.auto', 'measure.mjs'))).toBe(true)
+
+      for (const exec of [
+        { name: 'write', arguments: { file_path: '.auto/measure.mjs', content: 'x' }, agent },
+        { name: 'edit', arguments: { file_path: '.auto/checks.sh', old_string: 'a', new_string: 'b' }, agent },
+        { name: 'str_replace_editor', arguments: { command: 'str_replace', path: '.auto/measure.mjs' }, agent },
+        { name: 'apply_patch', arguments: { input: '*** Begin Patch\n*** Update File: .auto/measure.mjs\n@@\n-1\n+2\n*** End Patch' }, agent },
+      ]) {
+        expect(guards.some(g => g(exec as ToolExecution) !== undefined)).toBe(true)
+      }
+      // View and normal files remain allowed.
+      expect(guards.some(g => g({ name: 'str_replace_editor', arguments: { command: 'view', path: '.auto/measure.mjs' }, agent } as ToolExecution) !== undefined)).toBe(false)
+      expect(guards.some(g => g({ name: 'write', arguments: { file_path: 'factor.txt', content: '5\n' }, agent } as ToolExecution) !== undefined)).toBe(false)
+
 
       const wtCwd = getCwd()
       const run1 = await tools.get('run_experiment')!.execute({ command: 'node .auto/measure.mjs' }, execCtx as never) as { metric: number; worktree: string; branch: string }
@@ -231,6 +234,7 @@ describe('autoresearch Cordis plugin', () => {
 
       // Worse run rolls back factor.txt to 6 inside the worktree.
       writeFileSync(join(wtCwd, 'factor.txt'), '20\n', 'utf8')
+      await tools.get('run_experiment')!.execute({}, execCtx as never)
       await tools.get('log_experiment')!.execute({
         status: 'discard',
         metric: 20,
@@ -253,7 +257,7 @@ describe('autoresearch Cordis plugin', () => {
       await expect(ctx.autoresearch.logExperiment(repo, { status: 'noop', metric: 10, description: 'blocked' })).rejects.toMatchObject({ code: 'AUTORESEARCH_WORKTREE_REQUIRED' })
       setCwd(wtCwd)
 
-      // Pre-step injects aggregated ledger memory including worktree info.
+      // Ordinary prompts do not carry experiment history or initiate new work.
       const decision = await ctx.waterfall(
         'agent/pre-step',
         { agent, messages: [createUserMessage({ content: [{ type: 'text', text: 'next' }], source: { kind: 'user' } })], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: { provider: 'mock', model: 'mock' } },
@@ -261,22 +265,28 @@ describe('autoresearch Cordis plugin', () => {
       )
       expect(decision.kind).toBe('enter')
       if (decision.kind === 'enter') {
-        expect(decision.messages.some(m => m.source.kind === 'autoresearch')).toBe(true)
+        expect(decision.messages.some(m => m.source.kind === 'autoresearch')).toBe(false)
       }
 
-      // Turn-stopping steers continuation while active, stops after /autoresearch off.
       await ctx.serial('agent/turn-stopping', { agent, turn: 1, signal: new AbortController().signal })
-      expect(steered).toHaveLength(1)
+      expect(steered).toHaveLength(0)
 
       const offResult = await commands.get('autoresearch')!.handler({ agent, rawInput: 'off' }) as { kind: string }
       expect(offResult.kind).toBe('success')
       await ctx.serial('agent/turn-stopping', { agent, turn: 2, signal: new AbortController().signal })
-      expect(steered).toHaveLength(1)
+      expect(steered).toHaveLength(0)
 
       // Export dashboard returns static file and live URL.
       const exported = await tools.get('export_dashboard')!.execute({}, execCtx as never) as { ok: boolean; url: string }
       expect(exported.ok).toBe(true)
       expect(exported.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+
+      expect(existsSync(join(repo, '.auto', 'exports'))).toBe(false)
+      const archive = await commands.get('autoresearch')!.handler({ agent, rawInput: 'export --archive' }) as { text: string }
+      const [file, ledger] = archive.text.split('\n').map(line => line.slice(line.indexOf(': ') + 2))
+      expect(ledger).toContain(join('.auto', 'exports'))
+      expect(readFileSync(ledger!, 'utf8')).toBe(readFileSync(join(wtCwd, '.auto', 'log.jsonl'), 'utf8'))
+      expect(readFileSync(file!, 'utf8')).not.toContain('EventSource')
 
       // Status and worktree commands report linked checkout and return to source checkout cleanly.
       const status = await commands.get('autoresearch')!.handler({ agent, rawInput: 'status' }) as { kind: string; text: string }
@@ -294,13 +304,13 @@ describe('autoresearch Cordis plugin', () => {
     } finally {
       await scope.dispose()
     }
-  }, 20_000)
+  }, 45_000)
 
   it('supports explicit in-place isolation mode via init_experiment and /autoresearch --in-place', async () => {
     const repo = createRepo()
     const { ctx, tools, commands, getCwd } = createHarness(repo)
     const { agent, followed } = fakeAgent(ctx, repo)
-    const scope = await ctx.plugin(autoresearch)
+    const scope = await ctx.use(autoresearch)
     try {
       const start = await commands.get('autoresearch')!.handler({ agent, rawInput: '--in-place speed up factor' }) as { kind: string }
       expect(start.kind).toBe('success')
@@ -318,20 +328,23 @@ describe('autoresearch Cordis plugin', () => {
       expect(initRes.isolation_mode).toBe('in-place')
       expect(api.sameCanonicalPath(getCwd(), repo)).toBe(true)
 
+      await tools.get('run_experiment')!.execute({}, execCtx as never)
+      await tools.get('log_experiment')!.execute({ status: 'noop', description: 'baseline' }, execCtx as never)
       writeFileSync(join(repo, 'factor.txt'), '4\n', 'utf8')
+      await tools.get('run_experiment')!.execute({}, execCtx as never)
       const logRes = await tools.get('log_experiment')!.execute({ status: 'keep', metric: 4, description: 'direct edit' }, execCtx as never) as { commit: string }
       expect(logRes.commit).toMatch(/^[0-9a-f]{7}$/)
       expect(readFileSync(join(repo, 'factor.txt'), 'utf8').trim()).toBe('4')
     } finally {
       await scope.dispose()
     }
-  }, 15_000)
+  }, 30_000)
 
   it('auto-creates a worktree on fresh /autoresearch <goal>', async () => {
     const repo = createRepo()
     const { ctx, commands, getCwd } = createHarness(repo)
     const { agent, followed } = fakeAgent(ctx, repo)
-    const scope = await ctx.plugin(autoresearch)
+    const scope = await ctx.use(autoresearch)
     try {
       const start = await commands.get('autoresearch')!.handler({ agent, rawInput: 'optimize json' }) as { kind: string; text: string }
       expect(start.kind).toBe('success')
@@ -370,7 +383,7 @@ describe('autoresearch Cordis plugin', () => {
 
     const { ctx, setCwd, getCwd } = createHarness(repo, mockWorktrees)
     const { agent } = fakeAgent(ctx, repo)
-    const scope = await ctx.plugin(autoresearch)
+    const scope = await ctx.use(autoresearch)
     try {
       expect(ctx.autoresearch.hasWorktreeRuntime()).toBe(true)
 
@@ -397,10 +410,139 @@ describe('autoresearch Cordis plugin', () => {
     expect(ctx.autoresearch).toBeUndefined()
   }, 15_000)
 
+  it('locks helper inputs while active and does not restart a saturated benchmark', async () => {
+    const repo = createRepo()
+    const { ctx, guards, commands } = createHarness(repo)
+    const { agent, followed } = fakeAgent(ctx, repo)
+    const scope = await ctx.use(autoresearch, { autoContinue: true, maxIterations: 1 })
+    try {
+      const helper = '.auto/samples.json'
+      const locked = () => guards.some(g => g({ agent, name: 'write', arguments: { file_path: helper } } as ToolExecution) !== undefined)
+      api.appendLedgerEntry(repo, { type: 'config', segment: 1, name: 'legacy', metricName: 'score', direction: 'higher' })
+      expect(guards.some(g => g({ agent, name: 'write', arguments: { file_path: '.auto/measure.mjs' } } as ToolExecution))).toBe(false)
+      expect(locked()).toBe(false)
+      writeFileSync(join(repo, helper), '[]')
+      const service = ctx.autoresearch
+      service.initExperiment(repo, { metricName: 'time_ms', target: 10, isolationMode: 'in-place', benchmarkFiles: [helper] })
+      expect(locked()).toBe(true)
+      writeFileSync(join(repo, helper), '[1]')
+      await expect(service.runExperiment(repo, {})).rejects.toMatchObject({ code: 'AUTORESEARCH_BENCHMARK_LOCKED' })
+      writeFileSync(join(repo, helper), '[]')
+      await service.runExperiment(repo, {})
+      const logged = await service.logExperiment(repo, { status: 'noop', description: 'already meets target' })
+      expect(logged).toMatchObject({ attempts: 0, stop_reason: 'target reached (10)' })
+      expect(locked()).toBe(false)
+      await expect(service.runExperiment(repo, {})).rejects.toMatchObject({ code: 'AUTORESEARCH_SEGMENT_STOPPED' })
+      const command = commands.get('autoresearch')!
+      const status = await command.handler({ agent, rawInput: '' }) as { text: string }
+      expect(status.text).toContain('target reached')
+      expect(followed).toHaveLength(0)
+      await command.handler({ agent, rawInput: 'reduce memory' })
+      expect(followed[0]).toContain('init_experiment')
+    } finally {
+      await scope.dispose()
+    }
+  }, 30_000)
+
+  it('binds decisions to one session and candidate and allows discarding a measured gain', async () => {
+    const repo = createRepo()
+    const { ctx } = createHarness(repo)
+    const scope = await ctx.use(autoresearch)
+    try {
+      const service = ctx.autoresearch
+      const input = { metricName: 'time_ms', isolationMode: 'in-place' as const }
+      const factor = join(repo, 'factor.txt')
+      writeFileSync(factor, '30\n')
+      expect(() => service.initExperiment(repo, input)).toThrow(/clean checkout/)
+      writeFileSync(factor, '10\n')
+      service.initExperiment(repo, input)
+      const baseline = { status: 'noop' as const, description: 'baseline' }
+      const mismatch = { code: 'AUTORESEARCH_MEASUREMENT_MISMATCH' }
+      await expect(service.logExperiment(repo, baseline)).rejects.toMatchObject(mismatch)
+      const measured = await service.runExperiment(repo, {})
+      await expect(service.logExperiment(repo, { ...baseline, agentSessionId: 'other' })).rejects.toMatchObject(mismatch)
+      await expect(service.logExperiment(repo, { ...baseline, measurementId: 'missing' })).rejects.toMatchObject(mismatch)
+      await expect(service.logExperiment(repo, { ...baseline, metric: 5 })).rejects.toMatchObject(mismatch)
+      await expect(service.logExperiment(repo, { ...baseline, metrics: { arbitrary: 1 } })).rejects.toMatchObject(mismatch)
+      await service.logExperiment(repo, { ...baseline, measurementId: String(measured.measurement_id) })
+      await expect(service.logExperiment(repo, baseline)).rejects.toMatchObject(mismatch)
+      writeFileSync(factor, '2\n')
+      await service.runExperiment(repo, {})
+      writeFileSync(factor, '1\n')
+      const reject = { status: 'discard' as const, description: 'gain adds too much complexity', finish: true }
+      await expect(service.logExperiment(repo, reject)).rejects.toMatchObject(mismatch)
+      expect(readFileSync(factor, 'utf8')).toBe('1\n')
+      await service.runExperiment(repo, {})
+      await expect(service.logExperiment(repo, { ...reject, status: 'checks_failed' })).rejects.toMatchObject({ code: 'AUTORESEARCH_CHECKS_FAILED' })
+      await expect(service.logExperiment(repo, { ...reject, status: 'keep', constraints: [{ name: 'unknown', maxPct: 105 }] })).rejects.toMatchObject({ code: 'AUTORESEARCH_CONSTRAINT_VIOLATION' })
+      expect(await service.logExperiment(repo, reject)).toMatchObject({ attempts: 1, metric: 1, stop_reason: 'experiment finished' })
+      expect(readFileSync(factor, 'utf8')).toBe('10\n')
+    } finally {
+      await scope.dispose()
+    }
+  }, 60_000)
+
+  it('allows a new candidate directly after a crash and detects an external commit', async () => {
+    const repo = createRepo()
+    const { ctx } = createHarness(repo)
+    const scope = await ctx.use(autoresearch)
+    try {
+      const service = ctx.autoresearch
+      service.initExperiment(repo, { metricName: 'time_ms', isolationMode: 'in-place' })
+      await service.runExperiment(repo, {})
+      await service.logExperiment(repo, { status: 'noop', description: 'baseline' })
+      writeFileSync(join(repo, 'factor.txt'), 'not a number\n')
+      expect(await service.runExperiment(repo, { repeat: 3 })).toMatchObject({ ok: false, outcome: 'crash', metric: null })
+      await expect(service.logExperiment(repo, { status: 'keep', description: 'not valid' })).rejects.toMatchObject({ code: 'AUTORESEARCH_CHECKS_FAILED' })
+      await service.logExperiment(repo, { status: 'crash', description: 'missing measurement' })
+      writeFileSync(join(repo, 'factor.txt'), '8\n')
+      expect(await service.runExperiment(repo, {})).toMatchObject({ ok: true, metric: 8 })
+      const decision = await service.logExperiment(repo, { status: 'keep', description: 'lower factor' })
+      expect(decision).toMatchObject({ attempts: 2, best: 8, run: 3 })
+      execFileSync('git', ['commit', '--allow-empty', '-m', 'external release'], { cwd: repo, stdio: 'ignore' })
+      await expect(service.runExperiment(repo, {})).rejects.toMatchObject({ code: 'AUTORESEARCH_MEASUREMENT_MISMATCH' })
+    } finally {
+      await scope.dispose()
+    }
+  }, 45_000)
+
+  it('opts into at most one continuation per new decision in the current turn', async () => {
+    const repo = createRepo()
+    const { ctx } = createHarness(repo)
+    const { agent, steered } = fakeAgent(ctx, repo)
+    const scope = await ctx.use(autoresearch, { autoContinue: true })
+    try {
+      api.appendLedgerEntry(repo, { type: 'config', segment: 1, name: 'demo', metricName: 'score', direction: 'higher' })
+      api.appendLedgerEntry(repo, { type: 'run', run: 1, segment: 1, status: 'noop', metric: 1, agentSessionId: agent.id })
+      const signal = new AbortController().signal
+      const step = (turn: number) => ctx.waterfall('agent/pre-step', { agent, turn, step: 1, signal, messages: [], modelSelection: { provider: 'mock', model: 'mock' } },
+        async (): Promise<PreStepDecision> => ({ kind: 'enter', messages: [] }))
+      const stop = (turn: number) => ctx.serial('agent/turn-stopping', { agent, turn, signal })
+      const log = () => {
+        ctx.emit('tools/result', { agent, name: 'log_experiment' } as ToolExecution, { isError: false, content: [], value: {} })
+      }
+      expect(await step(1)).toEqual({ kind: 'enter', messages: [] })
+      await stop(1)
+      expect(steered).toHaveLength(0)
+      log()
+      await stop(1)
+      await stop(1)
+      expect(steered).toHaveLength(1)
+      await step(2)
+      await stop(2)
+      ctx.autoresearch.setOff(repo, true)
+      log()
+      await stop(2)
+      expect(steered).toHaveLength(1)
+    } finally {
+      await scope.dispose()
+    }
+  })
+
   it('supports registering custom RSI evaluator and isolation providers and restores overridden built-ins', async () => {
     const repo = createRepo()
     const { ctx } = createHarness(repo)
-    const scope = await ctx.plugin(autoresearch)
+    const scope = await ctx.use(autoresearch)
     try {
       const builtInWorktree = ctx.autoresearch.getIsolation('worktree')
       const customEval: AutoresearchEvaluator = {

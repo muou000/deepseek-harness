@@ -30,11 +30,11 @@ kind: "package-bundle"
 
 #### 模型看到的内容
 
-启用插件包后会挂载 [`@muou000/dsh-autoresearch`](../autoresearch/README.zh.md#model-experience)，提供六个工具和实验进度消息。插件包本身不添加消息。
+[配置补丁](cordis.patch.yml)挂载 [`@muou000/dsh-autoresearch`](../autoresearch/README.zh.md#model-experience)。插件提供六项工具。模型可从工具结果或显式恢复实验时获取进度，不会在每个步骤收到摘要。插件包本身不添加消息。
 
 #### Token 影响
 
-停用时，插件包不消耗 token。启用后，插件会提供工具定义、调用结果和正在进行的实验消息。
+停用时，插件包不消耗 token。启用后会增加工具定义，调用时还会增加参数和结果。自动续跑提示默认关闭。
 
 #### KV Cache 影响
 

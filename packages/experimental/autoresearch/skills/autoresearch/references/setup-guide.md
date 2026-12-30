@@ -1,42 +1,22 @@
-# Autoresearch setup guide
+# Set up a segment
 
-Turn a vague optimization goal into a reproducible, loopable experiment.
+A segment compares candidates against one baseline with a fixed workload, primary metric, and direction. Use a new segment for a new comparison.
 
-## 1. Pick a mechanical metric
+## Choose the checkout
 
-- **Mechanical**: emitted as `METRIC name=value` lines.
-- **Stable**: deterministic inputs and low variance.
-- **Directional**: strictly `lower` or `higher` is better.
+- Start from a clean Git checkout with a commit. If there are unrelated changes, stop and ask the user how to preserve them. Never stash, commit, or remove them as part of setup.
+- Default `worktree` isolation reuses the current linked worktree or enters one for the experiment. Do not nest worktrees. Use `isolation_mode: "in-place"` only when the user wants commits and rollbacks in the current checkout.
+- Prepare files in the experiment directory. If you switch checkouts, verify the scripts and data there, especially extra inputs. Do not assume that the new worktree has a copy of every local file.
 
-## 2. Create a frozen benchmark script
+## Define the benchmark before initialization
 
-Prefer `.auto/measure.mjs` for cross-platform compatibility (works identically on Windows, macOS, and Linux):
+1. Record the objective, editable files, exclusions, validation criteria, and budget in `.auto/prompt.md`.
+2. For the built-in evaluator, create one `.auto/measure.*` script, such as `.auto/measure.mjs`. Run the real workload with fixed arguments and inputs. Print a finite `METRIC name=value` line on each run, for example `METRIC time_ms=10`. The name must match `metric_name` exactly. Emit any secondary metrics on separate lines.
+3. If correctness can be checked independently, add `.auto/checks.*` (for example, `.auto/checks.mjs`) that exits nonzero on failure. Keep generated outputs out of the candidate diff.
+4. Call `init_experiment` with `name`, `metric_name`, and `direction` (`lower` or `higher`). Set an optional numeric `target` in the same units. For example, `metric_name: "time_ms"`, `direction: "lower"`, and `target: 5` mean at most 5 ms. List additional fixed files as an array of relative paths, such as `benchmark_files: [".auto/data.json"]`, if the workload uses them.
 
-```js
-// .auto/measure.mjs
-const started = performance.now()
-// ... execute workload ...
-const elapsed = performance.now() - started
-console.log(`METRIC time_ms=${elapsed.toFixed(3)}`)
-```
+## Measure the unchanged code
 
-`.auto/measure.sh` (Git Bash on Windows) and `.auto/measure.ps1` (PowerShell) are also supported.
+Call `run_experiment` with `{}` or, for a noisy workload, `{ "repeat": 3 }`. The built-in evaluator runs the frozen entry point directly. Do not supply a different command or append arguments. A custom evaluator may need `command`.
 
-## 3. Create an optional correctness gate
-
-Create `.auto/checks.mjs` (or `.sh`/`.ps1`) that exits non-zero when correctness regresses. Failing checks block `keep`.
-
-## 4. Write `.auto/prompt.md`
-
-Document the Goal, Metric, Files in scope, Off limits (including `.auto/measure.*` and `.auto/checks.*`), and a running "What's Been Tried" section.
-
-## 5. Keep session state out of git
-
-Add `.auto/` and `autoresearch-dashboard.html` to `.gitignore` so experiment commits contain only code changes.
-
-## 6. Start the loop
-
-1. Ensure the workspace is a clean Git repository with at least one commit.
-2. Call `init_experiment` with `name`, `metric_name`, and `direction`. By default it uses `isolation_mode: "worktree"`, creating or entering an isolated linked Git worktree (`.agents/worktrees/autoresearch-<slug>-<hex>`), delegating to `ctx.worktrees` when available and syncing `.auto/` scaffolding from the source checkout. Pass `worktree_name` / `worktree_from` to customize the worktree, or `isolation_mode: "in-place"` (or `/autoresearch --in-place <goal>`) to run in the current checkout.
-3. Run a baseline pass (`run_experiment` → `log_experiment`).
-4. Iterate one focused change at a time. Use `/autoresearch worktree status` to inspect or `/autoresearch worktree exit` to return to the source checkout.
+After a successful measurement and any checks, immediately call `log_experiment` with `{ "status": "noop", "description": "baseline" }` in the same session. Confirm the baseline and check whether it already meets the target. If it does, report it and stop. Otherwise follow the [trial protocol](loop-protocol.md).

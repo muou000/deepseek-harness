@@ -45,11 +45,13 @@ export function registerAutoresearchTools(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'init_experiment',
     description:
-      'Start or restart an autoresearch experiment segment. Call once per optimization target: name the session, the primary metric (parsed from `METRIC name=value` lines), optional unit and direction (lower/higher, default lower). `isolation_mode` defaults to `worktree`, creating or entering an isolated linked Git worktree when not already inside one; pass `in-place` to operate in the current checkout. Optional `worktree_name`, `worktree_from`, and `evaluator` customize worktree creation and registered providers. Writes the segment config to `.auto/log.jsonl`.',
+      'Start a segment from a clean checkout after creating .auto/measure.* and optional checks.*. Log an unchanged baseline first.',
     parameters: {
       name: { type: 'string', description: 'session name' },
       metric_name: { type: 'string', required: true, description: 'primary metric name, e.g. time_ms' },
       metric_unit: { type: 'string', description: 'optional unit: ms, s, kb, mb, ...' },
+      target: { type: 'number', description: 'stop when a retained value reaches this inclusive threshold' },
+      benchmark_files: { type: 'array', items: { type: 'string' }, description: 'additional inputs to freeze, e.g. .auto/data.json' },
       direction: { type: 'string', enum: ['lower', 'higher'], description: 'lower is better (default) or higher is better' },
       isolation_mode: { type: 'string', enum: ['in-place', 'worktree'], description: 'workspace isolation mode (default worktree)' },
       worktree_name: { type: 'string', description: 'optional branch and directory name when entering or creating a worktree' },
@@ -63,6 +65,8 @@ export function registerAutoresearchTools(ctx: Context): void {
         name: args.name,
         metricName: args.metric_name,
         metricUnit: args.metric_unit,
+        target: args.target,
+        benchmarkFiles: args.benchmark_files,
         direction: args.direction,
         isolationMode: args.isolation_mode,
         worktreeName: args.worktree_name,
@@ -76,9 +80,9 @@ export function registerAutoresearchTools(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'run_experiment',
     description:
-      'Run the benchmark command (repeat times when repeat>1, returning the median metric), time it, and parse `METRIC name=value` lines. If `.auto/measure.*` exists, ONLY that script may be run. If `.auto/checks.*` exists it runs once after a passing benchmark as correctness backpressure. Returns a bounded output tail (10 lines / 4KB) plus a spill log path when output overflows.',
+      'Measure the current candidate using the frozen script. Stops on the first failure; runs checks once after successful repeats. Returns the outcome, median and measurement_id.',
     parameters: {
-      command: { type: 'string', required: true, description: 'benchmark command to execute (must invoke .auto/measure.* when present)' },
+      command: { type: 'string', description: 'custom evaluator command; omit for the frozen script' },
       timeout_seconds: { type: 'number', description: 'override timeout in seconds' },
       repeat: { type: 'number', description: 'run the benchmark N times and return the median metric (1-10, default 1)' },
     },
@@ -87,6 +91,7 @@ export function registerAutoresearchTools(ctx: Context): void {
       const projectCwd = requireProjectDir(ctx, exec)
       return await ctx.autoresearch.runExperiment(projectCwd, {
         command: args.command,
+        agentSessionId: exec.agent?.id,
         timeoutSeconds: args.timeout_seconds,
         repeat: args.repeat,
         signal: exec.signal,
@@ -97,12 +102,14 @@ export function registerAutoresearchTools(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'log_experiment',
     description:
-      'Record one experiment outcome in `.auto/log.jsonl`. `keep` auto-commits with the `experiment:` prefix; `discard`/`crash`/`checks_failed` roll back working-tree changes while preserving `.auto/`. Returns baseline/best/delta/confidence/plateau/doom_loop and next-action hint.',
+      'Record the latest measurement. keep commits the measured changes; discard, crash and checks_failed revert them. Use noop for an unchanged baseline or verification. Stop on stop_reason.',
     parameters: {
       status: { type: 'string', required: true, enum: ['keep', 'discard', 'crash', 'checks_failed', 'noop'] },
       description: { type: 'string', required: true, description: 'one-line summary of the hypothesis and change' },
-      metric: { type: 'number', description: 'primary metric value from run_experiment (omit for crash)' },
-      metrics: { type: 'object', additionalProperties: true, description: 'optional secondary metrics map' },
+      measurement_id: { type: 'string', description: 'defaults to the latest measurement in this session and checkout' },
+      finish: { type: 'boolean', description: 'close this segment after recording the decision' },
+      metric: { type: 'number', description: 'optional assertion; must equal the measured value' },
+      metrics: { type: 'object', additionalProperties: true, description: 'optional assertions about measured secondary values' },
       constraints: {
         type: 'array',
         description: 'optional hard upper bounds on secondary metrics when keeping, e.g. [{name: "memory_mb", maxPct: 105}]',
@@ -131,6 +138,8 @@ export function registerAutoresearchTools(ctx: Context): void {
       return await ctx.autoresearch.logExperiment(projectCwd, {
         status: args.status,
         description: args.description,
+        measurementId: args.measurement_id,
+        finish: args.finish,
         metric: args.metric,
         metrics: args.metrics as Record<string, number> | undefined,
         constraints: args.constraints,

@@ -3,6 +3,7 @@
  * @module @muou000/dsh-autoresearch/service
  */
 
+import { randomUUID } from 'node:crypto'
 import { existsSync, rmSync } from 'node:fs'
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
@@ -16,12 +17,12 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import { DashboardServerManager } from './dashboard-server.ts'
 import { renderDashboard } from './dashboard.ts'
 import { AutoresearchError } from './error.ts'
-import { detectDoomLoop, unwrapMeasureCommand } from './experiment.ts'
+import { iterationCount, stopReason, unwrapMeasureCommand } from './experiment.ts'
 import { finalizeExperiments, finalizeFromFile } from './finalize.ts'
-import { createInPlaceGitIsolation } from './git.ts'
+import { createInPlaceGitIsolation, experimentFingerprint } from './git.ts'
+import { assertFrozenFiles, checkInputs, decisionMetrics, freezeInputs, type Measurement } from './measurement.ts'
 import {
   appendLedgerEntry,
-  confidenceForSegment,
   deltaFor,
   patchSessionConfig,
   readSessionConfig,
@@ -30,9 +31,7 @@ import {
 } from './ledger.ts'
 import { autoPaths, findMeasureScript, resolveWorkCwd } from './paths.ts'
 import {
-  checkBenchmarkDrift,
   createShellScriptEvaluator,
-  currentBenchmarkHashes,
   runAfterHook,
   runBeforeHook,
 } from './runner.ts'
@@ -117,7 +116,7 @@ export const Config: z<Config> = z.object({
   hookTimeoutMs: z.number().step(1).min(500).default(30_000),
   plateauWindow: z.number().step(1).min(2).default(5),
   plateauMinImprovement: z.number().min(0).default(0.01),
-  autoContinue: z.boolean().default(true),
+  autoContinue: z.boolean().default(false),
   maxAutoContinuations: z.number().step(1).min(0).default(20),
   defaultIsolationMode: z.union([z.const('worktree'), z.const('in-place')]).default('worktree'),
   worktreeDirectory: z.string().default('.agents/worktrees'),
@@ -165,7 +164,7 @@ export function resolveConfig(config: Config = {}): AutoresearchResolvedConfig {
     hookTimeoutMs: config.hookTimeoutMs ?? 30_000,
     plateauWindow: config.plateauWindow ?? 5,
     plateauMinImprovement: config.plateauMinImprovement ?? 0.01,
-    autoContinue: config.autoContinue ?? true,
+    autoContinue: config.autoContinue ?? false,
     maxAutoContinuations: config.maxAutoContinuations ?? 20,
     defaultIsolationMode: config.defaultIsolationMode ?? 'worktree',
     worktreeDirectory,
@@ -177,6 +176,8 @@ export function resolveConfig(config: Config = {}): AutoresearchResolvedConfig {
 export interface InitExperimentInput {
   name?: string | undefined
   metricName: string
+  target?: number | undefined
+  benchmarkFiles?: string[] | undefined
   metricUnit?: string | undefined
   direction?: Direction | undefined
   isolationMode?: IsolationMode | undefined
@@ -188,7 +189,8 @@ export interface InitExperimentInput {
 
 /** Arguments for {@link AutoresearchService.runExperiment}. */
 export interface RunExperimentInput {
-  command: string
+  command?: string | undefined
+  agentSessionId?: string | undefined
   timeoutSeconds?: number | undefined
   repeat?: number | undefined
   signal?: AbortSignal | undefined
@@ -198,6 +200,8 @@ export interface RunExperimentInput {
 export interface LogExperimentInput {
   status: RunStatus
   description: string
+  finish?: boolean | undefined
+  measurementId?: string | undefined
   metric?: number | null | undefined
   metrics?: Record<string, number> | undefined
   asi?: Asi | undefined
@@ -209,9 +213,6 @@ export interface LogExperimentInput {
   agentSessionId?: string | null | undefined
   evaluator?: string | null | undefined
 }
-
-const REVISIT_NUDGE =
-  'revisit check: before choosing the next experiment, check whether the latest result invalidates a previous discard\'s rollback reason (see the asi.rollback field on the discard/checks_failed rows in the ledger); if yes: name what changed and weigh a targeted retry of that discard (annotate it with asi.revisits_run: <run number>); if no: move on; verification reruns for measurement noise are separate and do not carry the annotation.'
 
 /**
  * Core autoresearch service providing session-isolated ledger state, benchmark
@@ -228,6 +229,8 @@ export class AutoresearchService extends Service {
   private readonly evaluators = new Map<string, AutoresearchEvaluator>()
   private readonly isolations = new Map<string, AutoresearchWorkspaceIsolation>()
   private readonly armedSessions = new Set<SessionId>()
+  private readonly measurements = new Map<string, Measurement>()
+  private readonly measuring = new Set<string>()
   private readonly defaultEvaluatorId = 'shell-script'
   private worktreeRuntime: Context['worktrees'] | undefined
 
@@ -247,6 +250,12 @@ export class AutoresearchService extends Service {
           }
         }
       }, 'autoresearch: attach optional worktrees service')
+    })
+    ctx.on('agent/disposed', ({ agent }) => {
+      this.armedSessions.delete(agent.id)
+      for (const [cwd, measurement] of this.measurements) {
+        if (measurement.session === agent.id) this.measurements.delete(cwd)
+      }
     })
     ctx.effect(() => () => this.dashboards.closeAll(), 'autoresearch: close dashboard servers')
   }
@@ -359,12 +368,18 @@ export class AutoresearchService extends Service {
    * `ctx.worktrees` when mounted and falling back to native `git worktree` otherwise.
    * Synchronizes missing `.auto/` scaffolding from the source checkout into the worktree.
    * @param agent - live Agent owning the Session.
-   * @param options - optional worktree name, base revision, goal hint, and abort signal.
+   * @param options - optional worktree name, base revision, benchmark inputs to copy, and abort signal.
    * @returns resulting linked worktree metadata and synced `.auto/` file paths.
    */
   async ensureWorktree(
     agent: Agent,
-    options: { name?: string | undefined; from?: string | undefined; hint?: string | undefined; signal?: AbortSignal | undefined } = {},
+    options: {
+      name?: string | undefined
+      from?: string | undefined
+      benchmarkFiles?: readonly string[] | undefined
+      hint?: string | undefined
+      signal?: AbortSignal | undefined
+    } = {},
   ): Promise<WorktreeSessionResult> {
     const currentCwd = this.resolveProjectDir(agent)
     const info = inspectWorktree(currentCwd)
@@ -377,7 +392,10 @@ export class AutoresearchService extends Service {
 
     const explicitName = options.name?.trim() ? options.name.trim() : undefined
     const explicitFrom = options.from?.trim() ? options.from.trim() : undefined
-    if (info.isLinkedWorktree && explicitName === undefined && explicitFrom === undefined) {
+    if (info.isLinkedWorktree) {
+      if ((explicitName && explicitName !== info.branch) || explicitFrom) {
+        throw new AutoresearchError('Exit the current worktree before selecting another one with /autoresearch worktree exit.', 'AUTORESEARCH_WORKTREE_REQUIRED')
+      }
       return {
         path: info.path,
         branch: info.branch,
@@ -397,7 +415,7 @@ export class AutoresearchService extends Service {
       if (explicitName !== undefined && explicitFrom === undefined) {
         try {
           const entered = await this.worktreeRuntime.enter(agent, { name }, options.signal)
-          const syncedFiles = syncAutoScaffold(sourceWorkCwd, entered.path)
+          const syncedFiles = syncAutoScaffold(sourceWorkCwd, entered.path, options.benchmarkFiles)
           return {
             path: entered.path,
             branch: entered.branch ?? '',
@@ -417,7 +435,7 @@ export class AutoresearchService extends Service {
         { name, ...explicitFrom !== undefined ? { from: explicitFrom } : {} },
         options.signal,
       )
-      const syncedFiles = syncAutoScaffold(sourceWorkCwd, created.path)
+      const syncedFiles = syncAutoScaffold(sourceWorkCwd, created.path, options.benchmarkFiles)
       return {
         path: created.path,
         branch: created.branch,
@@ -440,7 +458,7 @@ export class AutoresearchService extends Service {
       const existing = findPoolWorktree(info.path, this.resolvedConfig.worktreeDirectory, name)
       if (existing !== null) {
         await this.ctx.workingDirectory.set(agent, existing.path, options.signal)
-        const syncedFiles = syncAutoScaffold(sourceWorkCwd, existing.path)
+        const syncedFiles = syncAutoScaffold(sourceWorkCwd, existing.path, options.benchmarkFiles)
         return {
           path: existing.path,
           branch: existing.branch,
@@ -458,7 +476,7 @@ export class AutoresearchService extends Service {
       from: explicitFrom,
     })
     await this.ctx.workingDirectory.set(agent, created.path, options.signal)
-    const syncedFiles = syncAutoScaffold(sourceWorkCwd, created.path)
+    const syncedFiles = syncAutoScaffold(sourceWorkCwd, created.path, options.benchmarkFiles)
     return {
       path: created.path,
       branch: created.branch,
@@ -533,6 +551,7 @@ export class AutoresearchService extends Service {
         worktreeResult = await this.ensureWorktree(agent, {
           name: input.worktreeName,
           from: input.worktreeFrom,
+          benchmarkFiles: input.benchmarkFiles,
           hint: input.name,
           signal: input.signal,
         })
@@ -590,7 +609,7 @@ export class AutoresearchService extends Service {
   }
 
   /**
-   * Check whether auto-resume hints and loop continuation are paused for `projectCwd`.
+   * Check whether optional turn continuation is paused for `projectCwd`.
    * @param projectCwd - project root holding `.auto/config.json`.
    * @returns whether `autoresearchOff === true`.
    */
@@ -599,7 +618,7 @@ export class AutoresearchService extends Service {
   }
 
   /**
-   * Pause or resume auto-resume hints and loop continuation for `projectCwd`.
+   * Pause or allow optional turn continuation without starting a new turn.
    * @param projectCwd - project root holding `.auto/config.json`.
    * @param off - `true` to pause, `false` to resume.
    */
@@ -645,7 +664,7 @@ export class AutoresearchService extends Service {
   /**
    * Start or advance an experiment segment in `.auto/log.jsonl`.
    * @param projectCwd - project root directory.
-   * @param input - segment configuration fields.
+   * @param input - metric, optional inclusive target, evaluator, isolation mode and fixed auxiliary inputs.
    * @returns initialization receipt with segment number and branch note.
    */
   initExperiment(projectCwd: string, input: InitExperimentInput): Record<string, unknown> {
@@ -674,9 +693,20 @@ export class AutoresearchService extends Service {
       // Fail loud when a requested evaluator is not registered.
       this.getEvaluator(input.evaluator)
     }
+    if (this.measuring.has(workCwd) || isolation.isDirty(workCwd)) {
+      throw new AutoresearchError('Initialize on a clean checkout after measurements finish. Preserve existing edits first.', 'AUTORESEARCH_WORKTREE_REQUIRED')
+    }
+    if (input.target !== undefined && !Number.isFinite(input.target)) {
+      throw new AutoresearchError('target must be finite.', 'AUTORESEARCH_INVALID_ARGS')
+    }
+    if ((input.evaluator ?? this.defaultEvaluatorId) === this.defaultEvaluatorId && !findMeasureScript(workCwd)) {
+      throw new AutoresearchError('Create .auto/measure.mjs (or another supported measure script) before init_experiment.', 'AUTORESEARCH_INVALID_ARGS')
+    }
+    const benchmark = freezeInputs(workCwd, input.benchmarkFiles ?? [])
     const state = this.getState(projectCwd)
     const segment = state.segment + 1
     const name = input.name?.trim() || 'autoresearch'
+    const branch = isolation.currentBranch(workCwd)
     const configEntry: LedgerConfig = {
       type: 'config',
       segment,
@@ -684,17 +714,17 @@ export class AutoresearchService extends Service {
       metricName,
       direction,
       createdAt: new Date().toISOString(),
+      baseCommit: isolation.shortHash(workCwd),
+      baseBranch: branch,
+      benchmark,
+      ...input.target !== undefined ? { target: input.target } : {},
       ...input.metricUnit !== undefined && input.metricUnit.length > 0 ? { metricUnit: input.metricUnit } : {},
       isolationMode,
       ...input.evaluator !== undefined ? { evaluator: input.evaluator } : {},
     }
     appendLedgerEntry(workCwd, configEntry)
-    patchSessionConfig(projectCwd, {
-      benchmarkHashes: currentBenchmarkHashes(workCwd),
-      pendingChecksFailed: false,
-    })
+    this.measurements.delete(workCwd)
     this.dashboards.broadcast(workCwd)
-    const branch = isolation.currentBranch(workCwd)
     const onDedicatedBranch = wtInfo?.isLinkedWorktree === true
       || branch.startsWith('autoresearch/')
       || branch.startsWith(this.resolvedConfig.worktreeNamePrefix)
@@ -716,17 +746,33 @@ export class AutoresearchService extends Service {
    * Execute the benchmark via the active evaluator with drift detection,
    * benchmark lock enforcement, correctness checks, and `before.*` hook execution.
    * @param projectCwd - project root directory.
-   * @param input - command, repeat count, timeout override, and cancellation signal.
+   * @param input - session identity, optional evaluator command, repeat count, timeout and cancellation signal.
    * @returns aggregated benchmark metrics, checks result, output tail, and advisory notes.
    */
   async runExperiment(projectCwd: string, input: RunExperimentInput): Promise<Record<string, unknown>> {
     const workCwd = this.resolveWorkDir(projectCwd)
+    if (this.measuring.has(workCwd)) {
+      throw new AutoresearchError('A measurement is already in progress.', 'AUTORESEARCH_UNAVAILABLE')
+    }
+    this.measuring.add(workCwd)
+    this.measurements.delete(workCwd)
+    try {
+      return await this.measure(projectCwd, workCwd, input)
+    } finally {
+      this.measuring.delete(workCwd)
+    }
+  }
+
+  private async measure(projectCwd: string, workCwd: string, input: RunExperimentInput): Promise<Record<string, unknown>> {
     const state = this.getState(projectCwd)
+    const config = state.config
+    if (!config) throw new AutoresearchError('Call init_experiment first.', 'AUTORESEARCH_NO_SESSION')
     const maxIter = state.maxIterations ?? this.resolvedConfig.maxIterations
-    if (state.config && state.runs.length >= maxIter) {
+    const reason = stopReason(state, maxIter)
+    if (reason) {
       throw new AutoresearchError(
-        `iteration cap (${maxIter}) reached for segment ${state.segment}; start a new segment with init_experiment or stop`,
-        'AUTORESEARCH_ITERATION_CAP',
+        `Segment ${state.segment} stopped: ${reason}. Summarize or initialize a different target.`,
+        iterationCount(state.runs) >= maxIter ? 'AUTORESEARCH_ITERATION_CAP' : 'AUTORESEARCH_SEGMENT_STOPPED',
       )
     }
     const isolationMode = state.config?.isolationMode ?? this.resolveIsolationMode(projectCwd)
@@ -738,30 +784,18 @@ export class AutoresearchService extends Service {
         'AUTORESEARCH_WORKTREE_REQUIRED',
       )
     }
-    const lastRun = state.lastRun
-    if (lastRun && lastRun.status === 'crash' && isolation.isDirty(workCwd)) {
-      throw new AutoresearchError(
-        'audit: last run was crash with unrolled-back working-tree changes; revert first (or /autoresearch clear) before starting a new experiment',
-        'AUTORESEARCH_CRASH_UNRESOLVED',
-      )
+    const head = wtInfo?.commit || isolation.shortHash(workCwd)
+    checkInputs(workCwd, state, config, head, wtInfo?.branch ?? isolation.currentBranch(workCwd))
+    if (state.baseline === null && isolation.isDirty(workCwd)) {
+      throw new AutoresearchError('Measure an unchanged baseline before editing the candidate.', 'AUTORESEARCH_MEASUREMENT_MISMATCH')
     }
-    const drift = checkBenchmarkDrift(projectCwd, workCwd)
-    let driftWarn: string | null = null
-    if (drift.drift) {
-      const script = drift.reason === 'measure' ? 'measure script' : 'checks script'
-      const change = drift.deleted ? 'was deleted' : 'changed'
-      driftWarn = `benchmark_drift: ${script} ${change} since session start, so metrics are no longer comparable. Start a new segment (init_experiment) or confirm the change.`
-    }
-    const rawCommand = input.command.trim()
-    if (!rawCommand) {
-      throw new AutoresearchError('command is required', 'AUTORESEARCH_INVALID_ARGS')
-    }
-    const activeMeasure = findMeasureScript(workCwd)
-    if (activeMeasure !== null && unwrapMeasureCommand(rawCommand, activeMeasure.name) === null) {
-      throw new AutoresearchError(
-        `.auto/${activeMeasure.name} exists; run_experiment only executes the benchmark script (e.g. "${activeMeasure.name}").`,
-        'AUTORESEARCH_BENCHMARK_LOCKED',
-      )
+    const evaluator = this.getEvaluator(config.evaluator)
+    const activeMeasure = evaluator.id === this.defaultEvaluatorId ? findMeasureScript(workCwd) : null
+    const rawCommand = input.command?.trim() ?? ''
+    if (evaluator.id === this.defaultEvaluatorId) {
+      if (!activeMeasure || (rawCommand && unwrapMeasureCommand(rawCommand, activeMeasure.name) === null)) {
+        throw new AutoresearchError('Omit command to run the frozen .auto/measure script.', 'AUTORESEARCH_BENCHMARK_LOCKED')
+      }
     }
 
     const repeat = Math.min(Math.max(Number(input.repeat) || 1, 1), 10)
@@ -769,37 +803,64 @@ export class AutoresearchService extends Service {
       ? input.timeoutSeconds * 1000
       : this.resolvedConfig.benchmarkTimeoutMs
 
+    const fingerprint = experimentFingerprint(workCwd)
     const before = await runBeforeHook(workCwd, state, state.runs.length + 1, this.resolvedConfig.hookTimeoutMs)
-    const evaluator = this.getEvaluator(state.config?.evaluator)
+    assertFrozenFiles(workCwd, config)
     const evalResult = await evaluator.evaluate({
       workCwd,
       projectCwd,
       command: rawCommand,
-      metricName: state.config?.metricName,
+      measurePath: activeMeasure?.path,
+      metricName: config.metricName,
       timeoutMs,
       checksTimeoutMs: this.resolvedConfig.checksTimeoutMs,
       repeat,
       signal: input.signal,
     })
 
-    patchSessionConfig(projectCwd, { pendingChecksFailed: evalResult.checks.failed === true })
+    input.signal?.throwIfAborted()
+    assertFrozenFiles(workCwd, config)
+    if (fingerprint !== experimentFingerprint(workCwd)) {
+      throw new AutoresearchError('Candidate changed during measurement. Inspect the changes and remeasure.', 'AUTORESEARCH_MEASUREMENT_MISMATCH')
+    }
+    let outcome: Measurement['outcome'] = 'passed'
+    if (evalResult.exit_code !== 0 || evalResult.timed_out || !Number.isFinite(evalResult.metric)) {
+      outcome = 'crash'
+    } else if (evalResult.checks.failed) {
+      outcome = 'checks_failed'
+    }
+    const measurement: Measurement = {
+      id: randomUUID(),
+      session: input.agentSessionId,
+      segment: state.segment,
+      run: state.runs.length + 1,
+      fingerprint,
+      head,
+      outcome,
+      metric: outcome === 'crash' ? null : evalResult.metric,
+      metrics: { ...evalResult.metrics },
+    }
+    this.measurements.set(workCwd, measurement)
 
     const worktreeRef = wtInfo?.isLinkedWorktree ? formatWorktreeRef(wtInfo.path, wtInfo.repositoryRoot) : undefined
     return {
-      ok: true,
+      ok: outcome === 'passed',
+      outcome,
+      measurement_id: measurement.id,
       repeat,
-      ...repeat > 1 ? { runs: evalResult.runs, median_metric: evalResult.metric } : {},
+      ...repeat > 1 ? { runs: evalResult.runs, median_metric: measurement.metric } : {},
       exit_code: evalResult.exit_code,
       signal: evalResult.signal,
       duration_ms: evalResult.duration_ms,
       timed_out: evalResult.timed_out,
       metrics: evalResult.metrics,
-      metric: evalResult.metric,
+      metric: measurement.metric,
       checks: evalResult.checks.ran
         ? {
           ran: true,
           failed: evalResult.checks.failed === true,
           exit_code: evalResult.checks.exit_code ?? null,
+          duration_ms: evalResult.checks.duration_ms ?? null,
           output_tail: evalResult.checks.output_tail ?? '',
         }
         : { ran: false },
@@ -808,10 +869,6 @@ export class AutoresearchService extends Service {
       ...worktreeRef !== undefined ? { worktree: worktreeRef } : {},
       ...wtInfo?.isLinkedWorktree && wtInfo.branch ? { branch: wtInfo.branch } : {},
       ...before ? { before_steer: before.steer } : {},
-      ...driftWarn ? { benchmark_drift: true, warning: driftWarn } : {},
-      ...evalResult.metric != null && state.config
-        ? { suggestion: `Use these values directly in log_experiment (metric: ${evalResult.metric})` }
-        : {},
     }
   }
 
@@ -820,7 +877,7 @@ export class AutoresearchService extends Service {
    * on non-`keep` / non-`noop`, then running `.auto/hooks/after.*`.
    * @param projectCwd - project root directory.
    * @param input - run status, metrics, description, ASI, constraints, and optional RSI lineage fields.
-   * @returns recorded run summary with confidence, plateau, doom-loop, and next-action hint.
+   * @returns Recorded decision, retained metrics and the next action or stop reason.
    */
   async logExperiment(projectCwd: string, input: LogExperimentInput): Promise<Record<string, unknown>> {
     const workCwd = this.resolveWorkDir(projectCwd)
@@ -832,44 +889,50 @@ export class AutoresearchService extends Service {
       )
     }
 
-    const status = input.status
-    const metric = input.metric ?? null
-    if ((metric === null || !Number.isFinite(metric)) && status !== 'crash') {
+    const isolation = this.getIsolation(state.config.isolationMode)
+    const wtInfo = isolation.inspectWorktree?.(workCwd) ?? inspectWorktree(workCwd)
+    if (state.config.isolationMode === 'worktree' && wtInfo?.isLinkedWorktree !== true) {
       throw new AutoresearchError(
-        'metric must be a finite number (or use status=crash)',
-        'AUTORESEARCH_INVALID_ARGS',
+        `refusing to log experiment in main checkout "${workCwd}" while segment isolation_mode is "worktree"; enter a linked worktree with /autoresearch worktree`,
+        'AUTORESEARCH_WORKTREE_REQUIRED',
       )
     }
-    const cfg = readSessionConfig(projectCwd)
-    if (status === 'keep' && cfg.pendingChecksFailed === true) {
-      throw new AutoresearchError(
-        'the previous run failed correctness checks, so you cannot keep it; use status=checks_failed or discard',
-        'AUTORESEARCH_CHECKS_FAILED',
-      )
+    const measurement = this.measurements.get(workCwd)
+    if (!measurement || measurement.session !== input.agentSessionId || measurement.segment !== state.segment
+      || measurement.run !== state.runs.length + 1 || (input.measurementId !== undefined && input.measurementId !== measurement.id)) {
+      throw new AutoresearchError('Run the benchmark in this session and use its latest measurement_id before logging.', 'AUTORESEARCH_MEASUREMENT_MISMATCH')
     }
-    if (status === 'keep' && metric == null) {
-      throw new AutoresearchError('keep requires a metric value', 'AUTORESEARCH_INVALID_ARGS')
+    const currentHead = wtInfo?.commit || isolation.shortHash(workCwd)
+    checkInputs(workCwd, state, state.config, currentHead, wtInfo?.branch ?? isolation.currentBranch(workCwd))
+    if (measurement.fingerprint !== experimentFingerprint(workCwd)) {
+      throw new AutoresearchError('Candidate changed after measurement. Remeasure before committing or rolling back.', 'AUTORESEARCH_MEASUREMENT_MISMATCH')
+    }
+    const { status } = input
+    const { metric } = measurement
+    const metrics = decisionMetrics(measurement, input)
+    if (status === 'noop' && isolation.isDirty(workCwd)) {
+      throw new AutoresearchError('A baseline or verification must use an unchanged checkout.', 'AUTORESEARCH_AUDIT_VIOLATION')
+    }
+    if (state.baseline === null && measurement.outcome === 'passed' && status !== 'noop') {
+      throw new AutoresearchError('Record the initial baseline as noop.', 'AUTORESEARCH_AUDIT_VIOLATION')
     }
 
-    const constraints = Array.isArray(input.constraints)
-      ? input.constraints.filter(c => typeof c.name === 'string' && c.maxPct > 0)
-      : []
+    const constraints = input.constraints ?? []
     const constraintResults: ConstraintResult[] = []
     if (status === 'keep' && constraints.length > 0) {
-      const baselineMetrics = state.runs[0]?.metrics ?? {}
+      const baselineMetrics = state.runs.find(r => r.status === 'noop' || r.status === 'keep')?.metrics ?? {}
       for (const c of constraints) {
-        const value = input.metrics?.[c.name]
+        const value = measurement.metrics[c.name]
         const base = baselineMetrics[c.name]
         const limit = base != null && Number.isFinite(base) ? (base * c.maxPct) / 100 : null
-        if (value == null || !Number.isFinite(value) || limit == null) {
-          constraintResults.push({ name: c.name, status: 'skipped', reason: 'no baseline or value' })
-          continue
+        if (value == null || !Number.isFinite(value) || limit == null || !Number.isFinite(limit) || c.maxPct <= 0) {
+          throw new AutoresearchError(`Missing or invalid measured constraint: ${c.name}. Check the baseline and candidate metrics.`, 'AUTORESEARCH_CONSTRAINT_VIOLATION')
         }
         const pass = value <= limit
         constraintResults.push({ name: c.name, status: pass ? 'pass' : 'fail', value, limit })
         if (!pass) {
           throw new AutoresearchError(
-            `constraint violation: secondary metric ${c.name}=${value} exceeds limit ${limit} (maxPct ${c.maxPct} of baseline ${base}). Widen the constraint or use status=discard.`,
+            `Secondary metric ${c.name}=${value} exceeds ${limit} (${c.maxPct}% of baseline ${base}). Discard this candidate.`,
             'AUTORESEARCH_CONSTRAINT_VIOLATION',
           )
         }
@@ -884,38 +947,26 @@ export class AutoresearchService extends Service {
       metric: status === 'crash' ? null : metric,
       commit: input.commit ?? null,
     }
-    if (cfg.auditBypass !== true) {
-      const violations = validateLedger([...state.runs, entryPrelim], state.config)
-      if (violations.length > 0) {
-        const v = violations[0]
-        if (v !== undefined) {
-          throw new AutoresearchError(
-            `audit violation (${v.code}): ${v.message}`,
-            'AUTORESEARCH_AUDIT_VIOLATION',
-          )
-        }
-      }
-    }
-
-    const isolation = this.getIsolation(state.config.isolationMode)
-    const wtInfo = isolation.inspectWorktree?.(workCwd) ?? inspectWorktree(workCwd)
-    if (state.config.isolationMode === 'worktree' && wtInfo?.isLinkedWorktree !== true) {
+    const violations = validateLedger([...state.runs, entryPrelim], state.config)
+    const violation = violations[0]
+    if (violation) {
       throw new AutoresearchError(
-        `refusing to log experiment in main checkout "${workCwd}" while segment isolation_mode is "worktree"; enter a linked worktree with /autoresearch worktree`,
-        'AUTORESEARCH_WORKTREE_REQUIRED',
+        `audit violation (${violation.code}): ${violation.message}`,
+        'AUTORESEARCH_AUDIT_VIOLATION',
       )
     }
-    let resolvedWorktree = input.worktree
-    let resolvedBranch = input.branch
-    if (wtInfo?.isLinkedWorktree) {
-      if (resolvedWorktree === undefined) resolvedWorktree = formatWorktreeRef(wtInfo.path, wtInfo.repositoryRoot)
-      if (resolvedBranch === undefined && wtInfo.branch) resolvedBranch = wtInfo.branch
+
+    const resolvedWorktree = wtInfo?.isLinkedWorktree ? formatWorktreeRef(wtInfo.path, wtInfo.repositoryRoot) : undefined
+    const resolvedBranch = wtInfo?.branch || undefined
+    if ((input.worktree != null && input.worktree !== resolvedWorktree) || (input.branch != null && input.branch !== resolvedBranch)) {
+      throw new AutoresearchError('Branch and worktree must match the measured checkout.', 'AUTORESEARCH_MEASUREMENT_MISMATCH')
     }
-    let commit: string | null = input.commit ?? null
+    this.measurements.delete(workCwd)
+    let commit: string | null = null
     if (status === 'keep') {
       const hash = isolation.commit(workCwd, {
         description: input.description || '(no description)',
-        result: { metric, metrics: input.metrics ?? null, asi: input.asi ?? null },
+        result: { metric, metrics, asi: input.asi ?? null },
       })
       if (hash === null) {
         throw new AutoresearchError(
@@ -926,17 +977,19 @@ export class AutoresearchService extends Service {
       commit = hash
     } else if (status !== 'noop') {
       isolation.rollback(workCwd)
+      if (isolation.isDirty(workCwd)) {
+        throw new AutoresearchError('Rollback left changes. Inspect the checkout before continuing.', 'AUTORESEARCH_CRASH_UNRESOLVED')
+      }
     }
 
     const entry: LedgerRun = {
-      type: 'run',
-      run: state.runs.length + 1,
-      segment: state.segment,
-      status,
-      metric: status === 'crash' ? null : metric,
+      ...entryPrelim,
       description: input.description,
       commit,
-      ...input.metrics !== undefined ? { metrics: input.metrics } : {},
+      metrics,
+      measurementId: measurement.id,
+      measuredCommit: measurement.head,
+      ...input.finish ? { finished: true } : {},
       ...input.asi !== undefined ? { asi: input.asi } : {},
       ...status === 'checks_failed' ? { checksFailed: true } : {},
       ...input.parentRunId !== undefined ? { parentRunId: input.parentRunId } : {},
@@ -947,41 +1000,16 @@ export class AutoresearchService extends Service {
       timestamp: new Date().toISOString(),
     }
 
-    const confSnapshot = confidenceForSegment([...state.runs, entry], state.config.direction)
-    if (confSnapshot !== null) {
-      entry.confidence = {
-        level: confSnapshot.level,
-        value: Number(confSnapshot.confidence.toFixed(2)),
-      }
-    }
-
     appendLedgerEntry(workCwd, entry)
-    patchSessionConfig(projectCwd, { pendingChecksFailed: false })
     this.dashboards.broadcast(workCwd)
 
     const nextState = this.getState(projectCwd)
     const after = await runAfterHook(workCwd, entry, nextState, this.resolvedConfig.hookTimeoutMs)
 
     const baseline = nextState.baseline
-    const best = nextState.best
+    const best = nextState.best ?? baseline
     const delta = deltaFor(nextState, metric)
-    const doom = detectDoomLoop(nextState.runs)
-    const revisitWorthy = state.runs.some((r) => {
-      if (r.status !== 'discard' && r.status !== 'checks_failed') return false
-      const reason = r.asi?.rollback
-      return typeof reason === 'string' && reason.trim().length > 0
-    })
-
-    let nextActionHint = 'pick the next hypothesis and run_experiment again'
-    if (nextState.runs.length >= (nextState.maxIterations ?? this.resolvedConfig.maxIterations)) {
-      nextActionHint = 'iteration cap reached; run init_experiment for a new segment, or /autoresearch off'
-    } else if (doom !== null) {
-      nextActionHint = 'doom loop detected (repeated/oscillating hypotheses); stop repeating and try a structurally different direction'
-    } else if (nextState.consecutiveFailures >= nextState.failureThreshold) {
-      nextActionHint = `consecutive failures reached (${nextState.consecutiveFailures}/${nextState.failureThreshold}); consider a different approach or stopping`
-    } else if (nextState.plateau) {
-      nextActionHint = 'plateau detected (last 5 runs improved < 1%); consider rerunning with repeat:3 to confirm, opening a new segment, or stopping'
-    }
+    const stop = stopReason(nextState, nextState.maxIterations ?? this.resolvedConfig.maxIterations)
 
     return {
       ok: true,
@@ -994,15 +1022,14 @@ export class AutoresearchService extends Service {
       baseline,
       best,
       delta: delta != null ? Number(delta.toFixed(6)) : null,
-      confidence: confSnapshot ? { level: confSnapshot.level, value: Number(confSnapshot.confidence.toFixed(2)) } : null,
+      attempts: iterationCount(nextState.runs),
       plateau: nextState.plateau,
-      doom_loop: doom?.doomLoop ?? false,
+      stop_reason: stop,
       ...resolvedWorktree != null ? { worktree: resolvedWorktree } : {},
       ...resolvedBranch != null ? { branch: resolvedBranch } : {},
       ...constraintResults.length > 0 ? { constraints: constraintResults } : {},
       ...after ? { after_steer: after.steer } : {},
-      ...revisitWorthy ? { revisit_nudge: REVISIT_NUDGE } : {},
-      next_action_hint: nextActionHint,
+      next_action_hint: stop ? `Stop: ${stop}. Summarize the retained result.` : 'Try another focused change only if worthwhile.',
     }
   }
 
@@ -1020,19 +1047,22 @@ export class AutoresearchService extends Service {
       ok: true,
       file,
       url: info.url,
-      experiments: state.runs.length,
+      experiments: iterationCount(state.runs),
       message: `live dashboard at ${info.url} (auto-refreshes on each experiment); static copy at ${file}`,
     }
   }
 
   /**
-   * Delete `.auto/log.jsonl` and reset pending checks state, keeping frozen scripts and charter.
+   * Delete `.auto/log.jsonl` and forget pending measurements, keeping scripts and charter.
    * @param projectCwd - project root directory.
    * @returns reset confirmation message.
    */
   clearExperiments(projectCwd: string): { ok: true; message: string } {
     const workCwd = this.resolveWorkDir(projectCwd)
-    patchSessionConfig(projectCwd, { pendingChecksFailed: false })
+    if (this.measuring.has(workCwd)) {
+      throw new AutoresearchError('Wait for the measurement before clearing the ledger.', 'AUTORESEARCH_UNAVAILABLE')
+    }
+    this.measurements.delete(workCwd)
     const paths = autoPaths(workCwd)
     if (!existsSync(paths.log)) {
       return { ok: true, message: 'no active session to clear' }

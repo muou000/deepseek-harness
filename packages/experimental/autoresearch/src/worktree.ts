@@ -4,36 +4,39 @@
  * @module @muou000/dsh-autoresearch/worktree
  */
 
-import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
-  chmodSync,
+  constants,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   realpathSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { AutoresearchError } from './error.ts'
 import {
   commitExperiment,
   currentBranch,
   git,
+  gitProbe,
   isDirty,
   isGitRepo,
   rollbackWorkingTree,
   shortHash,
 } from './git.ts'
-import { readSessionConfig } from './ledger.ts'
+import { readSessionConfig, writeDashboard } from './ledger.ts'
 import {
   AUTO_DIR,
   BENCHMARK_SCRIPT_NAMES,
   CHECKS_SCRIPT_NAMES,
   CONFIG_FILE,
   IDEAS_FILE,
+  LOG_FILE,
   PROMPT_FILE,
 } from './paths.ts'
 import type {
@@ -52,7 +55,6 @@ export interface GitWorktreeEntry {
 const PORTABLE_CONFIG_KEYS = [
   'maxIterations',
   'consecutiveFailures',
-  'auditBypass',
   'isolationMode',
 ] as const
 
@@ -99,7 +101,7 @@ export function sameCanonicalPath(a: string, b: string): boolean {
  * @returns registered worktree entries with canonicalized paths.
  */
 export function listWorktrees(cwd: string): GitWorktreeEntry[] {
-  const raw = git(cwd, ['worktree', 'list', '--porcelain'])
+  const raw = git(cwd, ['worktree', 'list', '--porcelain', '-z'])
   if (!raw) return []
   const entries: GitWorktreeEntry[] = []
   let current: { path: string; head: string; branch: string | null; bare: boolean } | null = null
@@ -107,7 +109,7 @@ export function listWorktrees(cwd: string): GitWorktreeEntry[] {
     if (current !== null) entries.push(current)
     current = null
   }
-  for (const line of raw.split(/\r?\n/)) {
+  for (const line of raw.split('\0')) {
     if (line.length === 0) {
       flush()
       continue
@@ -149,21 +151,13 @@ export function inspectWorktree(cwd: string): WorktreeInfo | null {
   const linked = !sameCanonicalPath(gitDir, commonDir)
   let repositoryRoot = topLevel
   if (linked) {
-    let entries: GitWorktreeEntry[] = []
-    try {
-      entries = listWorktrees(cwd)
-    } catch (_worktreeListFailed) {
-      // Fall back to the parent directory of the shared Git directory when listing fails.
+    const primary = listWorktrees(cwd)[0]
+    if (!primary) {
+      throw new AutoresearchError('Git did not list the primary checkout', 'AUTORESEARCH_WORKTREE_FAILED')
     }
-    const primary = entries[0]
-    repositoryRoot = primary !== undefined ? primary.path : dirname(commonDir)
+    repositoryRoot = primary.path
   }
-  let commit = ''
-  try {
-    commit = shortHash(cwd)
-  } catch (_unbornHead) {
-    // Unborn repositories have no HEAD commit yet.
-  }
+  const commit = gitProbe(cwd, ['rev-parse', '--short=7', '--verify', '--quiet', 'HEAD'], 1) ?? ''
   return {
     path: topLevel,
     repositoryRoot,
@@ -245,16 +239,8 @@ export function validateWorktreeName(name: string, repoCwd?: string): string {
       'AUTORESEARCH_INVALID_ARGS',
     )
   }
-  if (repoCwd !== undefined) {
-    try {
-      execFileSync('git', ['check-ref-format', '--branch', trimmed], { cwd: repoCwd, stdio: 'ignore' })
-    } catch (err: unknown) {
-      throw new AutoresearchError(
-        `invalid Git branch/worktree name "${trimmed}"`,
-        'AUTORESEARCH_INVALID_ARGS',
-        { cause: err },
-      )
-    }
+  if (repoCwd !== undefined && gitProbe(repoCwd, ['check-ref-format', '--branch', trimmed], 128) !== trimmed) {
+    throw new AutoresearchError(`invalid Git branch/worktree name "${trimmed}"`, 'AUTORESEARCH_INVALID_ARGS')
   }
   return trimmed
 }
@@ -263,20 +249,11 @@ export function validateWorktreeName(name: string, repoCwd?: string): string {
  * Generate a flat hyphenated worktree and branch name that will not collide
  * with `finalize_experiments`'s `autoresearch/<goal>/NN-<slug>` ref namespace.
  * @param prefix - validated branch/directory prefix (e.g. `autoresearch-`).
- * @param hint - optional goal or segment name to slugify.
+ * @param _hint - accepted for compatibility but never copied into a Git ref or directory.
  * @returns generated branch and checkout directory name.
  */
-export function generateWorktreeName(prefix: string, hint?: string): string {
-  const slug = (hint ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 24)
-    .replace(/-+$/g, '')
-  if (slug.length === 0) {
-    return `${prefix}${randomBytes(4).toString('hex')}`
-  }
-  return `${prefix}${slug}-${randomBytes(2).toString('hex')}`
+export function generateWorktreeName(prefix: string, _hint?: string): string {
+  return `${prefix}${randomBytes(4).toString('hex')}`
 }
 
 /**
@@ -306,12 +283,7 @@ export function findPoolWorktree(
 }
 
 function branchRefExists(cwd: string, name: string): boolean {
-  try {
-    execFileSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${name}`], { cwd, stdio: 'ignore' })
-    return true
-  } catch (_missingBranch) {
-    return false
-  }
+  return gitProbe(cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${name}`], 1) !== null
 }
 
 /**
@@ -339,7 +311,7 @@ export function createNativeWorktree(
 
   let baseCommit: string
   try {
-    baseCommit = git(info.path, ['rev-parse', '--verify', `${from}^{commit}`])
+    baseCommit = git(info.path, ['rev-parse', '--verify', '--end-of-options', `${from}^{commit}`])
   } catch (err: unknown) {
     throw new AutoresearchError(
       `cannot resolve base revision "${from}" to a local commit (make an initial commit first if HEAD is unborn)`,
@@ -385,22 +357,11 @@ export function createNativeWorktree(
   mkdirSync(dirname(targetPath), { recursive: true })
 
   try {
-    execFileSync(
-      'git',
-      [
-        '-c', 'filter.lfs.smudge=',
-        '-c', 'filter.lfs.required=false',
-        'worktree', 'add',
-        '-b', name,
-        targetPath,
-        baseCommit,
-      ],
-      {
-        cwd: info.repositoryRoot,
-        env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
-        stdio: 'pipe',
-      },
-    )
+    git(info.repositoryRoot, [
+      '-c', 'filter.lfs.smudge=',
+      '-c', 'filter.lfs.required=false',
+      'worktree', 'add', '-b', name, targetPath, baseCommit,
+    ])
   } catch (err: unknown) {
     throw new AutoresearchError(
       `failed to create git worktree "${name}" at "${targetPath}": ${formatError(err)}`,
@@ -417,82 +378,126 @@ export function createNativeWorktree(
   }
 }
 
-function copyFileIfAbsent(src: string, dst: string): boolean {
-  if (!existsSync(src) || existsSync(dst)) return false
-  if (!statSync(src).isFile()) return false
-  mkdirSync(dirname(dst), { recursive: true })
-  copyFileSync(src, dst)
-  try {
-    chmodSync(dst, statSync(src).mode)
-  } catch (_chmodUnsupported) {
-    // Windows filesystems may ignore POSIX mode bits.
+/**
+ * Validate the workspace-relative name of a frozen benchmark input.
+ * @param file - candidate input path using either path separator.
+ * @returns POSIX path under `.auto/`, excluding session configuration and history.
+ * @throws {AutoresearchError} when the input is not a portable relative file path.
+ */
+export function validateBenchmarkFile(file: string): string {
+  const path = toPosixPath(file)
+  const parts = path.split('/')
+  if (parts[0] !== AUTO_DIR || parts.length < 2 || /[:\0]/.test(path)
+    || parts.some(part => !part || /[. ]$/.test(part))
+    || /^\.auto\/(?:log\.jsonl|config\.json)$/i.test(path)) {
+    throw new AutoresearchError(
+      'Invalid benchmark input. Use a relative file under .auto/ without dot segments, excluding log.jsonl and config.json.',
+      'AUTORESEARCH_INVALID_ARGS',
+    )
   }
-  return true
+  return path
 }
 
-function copyDirRecursiveIfAbsent(srcDir: string, dstDir: string, rootDir: string, copied: string[]): void {
-  if (!existsSync(srcDir) || !statSync(srcDir).isDirectory()) return
-  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
-    const src = join(srcDir, entry.name)
-    const dst = join(dstDir, entry.name)
-    if (entry.isDirectory()) {
-      copyDirRecursiveIfAbsent(src, dst, rootDir, copied)
-    } else if (entry.isFile() && copyFileIfAbsent(src, dst)) {
-      copied.push(toPosixPath(relative(rootDir, dst)))
+function scaffoldPath(cwd: string, rel: string): string {
+  let path = cwd
+  for (const part of rel.split(sep)) {
+    path = join(path, part)
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new AutoresearchError(`Cannot sync through a symbolic link: ${rel}`, 'AUTORESEARCH_WORKTREE_FAILED')
     }
   }
+  return path
 }
 
 /**
- * Copy missing `.auto/` scaffolding (benchmark scripts, checks scripts, charter,
- * ideas, hooks, and portable config fields) from `sourceCwd` into `targetCwd`.
- * Never overwrites existing target files and never copies `log.jsonl`, `workingDir`,
- * `autoresearchOff`, `pendingChecksFailed`, or `benchmarkHashes`.
+ * Save a delivery copy outside a temporary checkout on explicit request.
+ * @param cwd - Experiment checkout containing the ledger.
+ * @param html - Static rendering of the current segment.
+ * @returns Paths of the archive files in the primary checkout.
+ */
+export function archiveExperiment(cwd: string, html: string): { file: string; ledger: string } {
+  const info = inspectWorktree(cwd)
+  if (!info) throw new AutoresearchError('Archive requires a Git checkout.', 'AUTORESEARCH_NOT_GIT_REPO')
+  const source = scaffoldPath(cwd, LOG_FILE)
+  if (!existsSync(source)) throw new AutoresearchError('No experiment ledger to archive.', 'AUTORESEARCH_NO_SESSION')
+  const root = scaffoldPath(info.repositoryRoot, join(AUTO_DIR, 'exports'))
+  let directory = root
+  try {
+    mkdirSync(root, { recursive: true })
+    directory = mkdtempSync(join(root, 'experiment-'))
+    const ledger = join(directory, 'log.jsonl')
+    copyFileSync(source, ledger, constants.COPYFILE_EXCL)
+    return { ledger, file: writeDashboard(directory, html) }
+  } catch (cause) {
+    throw new AutoresearchError(`Archive incomplete; inspect ${directory}. The experiment ledger is unchanged.`, 'AUTORESEARCH_WORKTREE_FAILED', { cause })
+  }
+}
+
+function copyFileIfAbsent(src: string, dst: string): boolean {
+  if (!lstatSync(src, { throwIfNoEntry: false })?.isFile() || existsSync(dst)) return false
+  mkdirSync(dirname(dst), { recursive: true })
+  copyFileSync(src, dst, constants.COPYFILE_EXCL)
+  return true
+}
+
+/**
+ * Copy missing benchmark scripts, declared inputs, hooks, charter, ideas and portable settings.
+ * Existing files remain unchanged. Session history and checkout-specific settings stay in the source.
  * @param sourceCwd - checkout providing the scaffolding files.
  * @param targetCwd - destination worktree checkout.
+ * @param benchmarkFiles - additional workspace-relative files under `.auto/`.
  * @returns sorted POSIX relative paths copied into `targetCwd`.
+ * @throws {AutoresearchError} on invalid paths, symlinks or copy failure. Earlier copies may remain.
  */
-export function syncAutoScaffold(sourceCwd: string, targetCwd: string): string[] {
+export function syncAutoScaffold(
+  sourceCwd: string,
+  targetCwd: string,
+  benchmarkFiles: readonly string[] = [],
+): string[] {
+  const helpers = benchmarkFiles.map(file => join(validateBenchmarkFile(file)))
   if (sameCanonicalPath(sourceCwd, targetCwd)) return []
-  const srcAuto = join(sourceCwd, AUTO_DIR)
-  if (!existsSync(srcAuto) || !statSync(srcAuto).isDirectory()) return []
-  const copied: string[] = []
-
-  const candidates = [
-    ...BENCHMARK_SCRIPT_NAMES.map(name => join(AUTO_DIR, name)),
-    ...CHECKS_SCRIPT_NAMES.map(name => join(AUTO_DIR, name)),
-    PROMPT_FILE,
-    IDEAS_FILE,
-  ]
-  for (const rel of candidates) {
-    if (copyFileIfAbsent(join(sourceCwd, rel), join(targetCwd, rel))) {
-      copied.push(toPosixPath(rel))
+  try {
+    const srcAuto = scaffoldPath(sourceCwd, AUTO_DIR)
+    if (!existsSync(srcAuto) || !statSync(srcAuto).isDirectory()) return []
+    const copied: string[] = []
+    const candidates = [
+      ...helpers,
+      ...BENCHMARK_SCRIPT_NAMES.map(name => join(AUTO_DIR, name)),
+      ...CHECKS_SCRIPT_NAMES.map(name => join(AUTO_DIR, name)),
+      PROMPT_FILE,
+      IDEAS_FILE,
+    ]
+    const hooks = scaffoldPath(sourceCwd, join(AUTO_DIR, 'hooks'))
+    if (existsSync(hooks) && statSync(hooks).isDirectory()) {
+      for (const entry of readdirSync(hooks, { recursive: true, withFileTypes: true })) {
+        if (entry.isFile()) candidates.push(relative(sourceCwd, join(entry.parentPath, entry.name)))
+      }
     }
+    for (const rel of candidates) {
+      if (copyFileIfAbsent(scaffoldPath(sourceCwd, rel), scaffoldPath(targetCwd, rel))) {
+        copied.push(toPosixPath(rel))
+      }
+    }
+
+    const srcConfigPath = scaffoldPath(sourceCwd, CONFIG_FILE)
+    const dstConfigPath = scaffoldPath(targetCwd, CONFIG_FILE)
+    if (existsSync(srcConfigPath) && !existsSync(dstConfigPath)) {
+      const parsed = readSessionConfig(sourceCwd)
+      const portable: Record<string, unknown> = {}
+      for (const key of PORTABLE_CONFIG_KEYS) {
+        if (parsed[key] !== undefined) portable[key] = parsed[key]
+      }
+      if (Object.keys(portable).length > 0) {
+        mkdirSync(dirname(dstConfigPath), { recursive: true })
+        writeFileSync(dstConfigPath, `${JSON.stringify(portable, null, 2)}\n`, { flag: 'wx' })
+        copied.push(toPosixPath(CONFIG_FILE))
+      }
+    }
+    return copied.sort()
+  } catch (cause) {
+    if (cause instanceof AutoresearchError) throw cause
+    throw new AutoresearchError('Cannot sync .auto/ files; inspect both checkouts', 'AUTORESEARCH_WORKTREE_FAILED', { cause })
   }
-
-  copyDirRecursiveIfAbsent(
-    join(srcAuto, 'hooks'),
-    join(targetCwd, AUTO_DIR, 'hooks'),
-    targetCwd,
-    copied,
-  )
-
-  const srcConfigPath = join(sourceCwd, CONFIG_FILE)
-  const dstConfigPath = join(targetCwd, CONFIG_FILE)
-  if (existsSync(srcConfigPath) && !existsSync(dstConfigPath)) {
-    const parsed = readSessionConfig(sourceCwd)
-    const portable: Record<string, unknown> = {}
-    for (const key of PORTABLE_CONFIG_KEYS) {
-      if (parsed[key] !== undefined) portable[key] = parsed[key]
-    }
-    if (Object.keys(portable).length > 0) {
-      mkdirSync(dirname(dstConfigPath), { recursive: true })
-      writeFileSync(dstConfigPath, `${JSON.stringify(portable, null, 2)}\n`, 'utf8')
-      copied.push(toPosixPath(CONFIG_FILE))
-    }
-  }
-
-  return copied.sort()
 }
 
 /**

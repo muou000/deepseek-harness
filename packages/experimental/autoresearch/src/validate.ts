@@ -13,6 +13,7 @@ export interface LedgerRow {
   type?: string
   run?: number | undefined
   segment?: number | undefined
+  direction?: LedgerConfig['direction'] | undefined
   status?: string | undefined
   metric?: number | null | undefined
   commit?: string | null | undefined
@@ -26,9 +27,9 @@ export interface LedgerViolation {
 }
 
 /**
- * Validate a run sequence against a segment config.
+ * Audit run order and require each keep to improve on the initial baseline or prior keep.
  * @param runs - sequence of config and run rows to check.
- * @param config - active segment config owning `segment` and `direction`.
+ * @param config - initial segment and direction, superseded by any config row.
  * @returns list of violations; empty means the ledger satisfies all invariants.
  */
 export function validateLedger(
@@ -36,7 +37,8 @@ export function validateLedger(
   config: Pick<LedgerConfig, 'segment' | 'direction'> | null | undefined,
 ): LedgerViolation[] {
   const violations: LedgerViolation[] = []
-  const direction = config?.direction ?? 'lower'
+  let direction = config?.direction ?? 'lower'
+  let segment = config?.segment
   let retained: number | null = null
   let expectedRun = 1
 
@@ -46,6 +48,9 @@ export function validateLedger(
 
   for (const r of runs) {
     if (r.type === 'config') {
+      segment = r.segment
+      direction = r.direction ?? config?.direction ?? 'lower'
+      retained = null
       expectedRun = 1
       continue
     }
@@ -61,8 +66,8 @@ export function validateLedger(
       push('event_order', r.run, `run number ${String(r.run)} != expected ${expectedRun}`)
     }
     expectedRun += 1
-    if (r.segment !== config?.segment) {
-      push('event_order', r.run, `segment ${String(r.segment)} != config segment ${String(config?.segment)}`)
+    if (r.segment !== segment) {
+      push('event_order', r.run, `segment ${String(r.segment)} != config segment ${String(segment)}`)
     }
 
     if (r.status !== 'keep' && r.commit) {
@@ -75,25 +80,15 @@ export function validateLedger(
       continue
     }
 
-    if (r.status === 'keep') {
-      if (retained == null) {
-        retained = metric
-      } else if (!isBetter(metric, retained, direction)) {
-        push(
-          'keep_without_improvement',
-          r.run,
-          `keep metric ${metric} does not beat retained ${retained} (${direction})`,
-        )
-      } else {
-        retained = metric
-      }
-    } else if (r.status === 'noop' || r.status === 'crash') {
-      // noop and crash do not change the retained value.
-    } else if (retained != null && isBetter(metric, retained, direction) && r.status !== 'checks_failed') {
+    if (r.status === 'noop') retained ??= metric
+    if (r.status !== 'keep') continue
+    if (retained == null || isBetter(metric, retained, direction)) {
+      retained = metric
+    } else {
       push(
-        'discarded_improvement',
+        'keep_without_improvement',
         r.run,
-        `metric ${metric} beats retained ${retained} but status is ${String(r.status)}, not checks_failed`,
+        `keep metric ${metric} does not beat retained ${retained} (${direction})`,
       )
     }
   }

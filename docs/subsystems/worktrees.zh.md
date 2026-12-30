@@ -477,10 +477,10 @@ getWorktreeInfo(projectCwd: string): WorktreeInfo | null
  * `ctx.worktrees` when mounted and falling back to native `git worktree` otherwise.
  * Synchronizes missing `.auto/` scaffolding from the source checkout into the worktree.
  * @param agent - live Agent owning the Session.
- * @param options - optional worktree name, base revision, goal hint, and abort signal.
+ * @param options - optional worktree name, base revision, benchmark inputs to copy, and abort signal.
  * @returns resulting linked worktree metadata and synced `.auto/` file paths.
  */
-async ensureWorktree( agent: Agent, options: { name?: string | undefined; from?: string | undefined; hint?: string | undefined; signal?: AbortSignal | undefined } = {}, ): Promise<WorktreeSessionResult>
+async ensureWorktree( agent: Agent, options: { name?: string | undefined from?: string | undefined benchmarkFiles?: readonly string[] | undefined hint?: string | undefined signal?: AbortSignal | undefined } = {}, ): Promise<WorktreeSessionResult>
 
 /**
  * Leave the current linked Git worktree and return `agent` to its source checkout.
@@ -530,14 +530,14 @@ armSession(sessionId: SessionId): void
 isSessionArmed(sessionId: SessionId): boolean
 
 /**
- * Check whether auto-resume hints and loop continuation are paused for `projectCwd`.
+ * Check whether optional turn continuation is paused for `projectCwd`.
  * @param projectCwd - project root holding `.auto/config.json`.
  * @returns whether `autoresearchOff === true`.
  */
 isOff(projectCwd: string): boolean
 
 /**
- * Pause or resume auto-resume hints and loop continuation for `projectCwd`.
+ * Pause or allow optional turn continuation without starting a new turn.
  * @param projectCwd - project root holding `.auto/config.json`.
  * @param off - `true` to pause, `false` to resume.
  */
@@ -567,7 +567,7 @@ getState(projectCwd: string): AutoresearchSessionState
 /**
  * Start or advance an experiment segment in `.auto/log.jsonl`.
  * @param projectCwd - project root directory.
- * @param input - segment configuration fields.
+ * @param input - metric, optional inclusive target, evaluator, isolation mode and fixed auxiliary inputs.
  * @returns initialization receipt with segment number and branch note.
  */
 initExperiment(projectCwd: string, input: InitExperimentInput): Record<string, unknown>
@@ -576,7 +576,7 @@ initExperiment(projectCwd: string, input: InitExperimentInput): Record<string, u
  * Execute the benchmark via the active evaluator with drift detection,
  * benchmark lock enforcement, correctness checks, and `before.*` hook execution.
  * @param projectCwd - project root directory.
- * @param input - command, repeat count, timeout override, and cancellation signal.
+ * @param input - session identity, optional evaluator command, repeat count, timeout and cancellation signal.
  * @returns aggregated benchmark metrics, checks result, output tail, and advisory notes.
  */
 async runExperiment(projectCwd: string, input: RunExperimentInput): Promise<Record<string, unknown>>
@@ -586,7 +586,7 @@ async runExperiment(projectCwd: string, input: RunExperimentInput): Promise<Reco
  * on non-`keep` / non-`noop`, then running `.auto/hooks/after.*`.
  * @param projectCwd - project root directory.
  * @param input - run status, metrics, description, ASI, constraints, and optional RSI lineage fields.
- * @returns recorded run summary with confidence, plateau, doom-loop, and next-action hint.
+ * @returns Recorded decision, retained metrics and the next action or stop reason.
  */
 async logExperiment(projectCwd: string, input: LogExperimentInput): Promise<Record<string, unknown>>
 
@@ -598,7 +598,7 @@ async logExperiment(projectCwd: string, input: LogExperimentInput): Promise<Reco
 async exportDashboard(projectCwd: string): Promise<{ ok: true; file: string; url: string; experiments: number; message: string }>
 
 /**
- * Delete `.auto/log.jsonl` and reset pending checks state, keeping frozen scripts and charter.
+ * Delete `.auto/log.jsonl` and forget pending measurements, keeping scripts and charter.
  * @param projectCwd - project root directory.
  * @returns reset confirmation message.
  */

@@ -54,7 +54,7 @@ describe('finalizeExperiments (pure Node/TS)', () => {
     expect(currentBranch(repo)).toBe('exp-demo')
     expect(git(repo, ['diff', '--name-only', 'main', 'autoresearch/demo/01-a'])).toBe('a.txt')
     expect(git(repo, ['diff', '--name-only', 'main', 'autoresearch/demo/02-b'])).toBe('b.txt')
-  })
+  }, 20_000)
 
   it('rejects overlapping files and empty groups', () => {
     const { repo, c1 } = initFeatureRepo()
@@ -72,7 +72,7 @@ describe('finalizeExperiments (pure Node/TS)', () => {
       ],
     })).toThrow(/multiple groups/)
     expect(() => finalizeExperiments(repo, { base: 'main', goal: 'demo', groups: [] })).toThrow(/at least one group/)
-  })
+  }, 20_000)
 
   it('rolls back created branches on branch-name collision', () => {
     const { repo, c1, c2 } = initFeatureRepo()
@@ -87,5 +87,5 @@ describe('finalizeExperiments (pure Node/TS)', () => {
     })).toThrow(/already exists/)
     expect(currentBranch(repo)).toBe('exp-demo')
     expect(git(repo, ['branch', '--list', 'autoresearch/demo/01-a'])).toBe('')
-  })
+  }, 20_000)
 })

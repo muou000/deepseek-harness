@@ -22,6 +22,13 @@ export interface LedgerConfig {
   metricName: string
   metricUnit?: string
   direction: Direction
+  /** Inclusive threshold for the retained metric, including the baseline. */
+  target?: number
+  /** Git revision and branch at the start of this segment. */
+  baseCommit?: string
+  baseBranch?: string
+  /** Relative benchmark paths and their content digests, fixed at initialization. */
+  benchmark?: Record<string, string>
   createdAt?: string
   /** Optional isolation mode reserved for worktree-per-trial and RSI runs. */
   isolationMode?: IsolationMode
@@ -54,6 +61,12 @@ export interface LedgerRun {
   /** Re-derived by `rebuildState`; optional for hand-written legacy rows. */
   segment?: number
   status: RunStatus
+  /** The final decision explicitly closes this segment. */
+  finished?: boolean
+  /** Measurement that supplied this row's metrics. */
+  measurementId?: string
+  /** Git revision before the candidate was committed or reverted. */
+  measuredCommit?: string
   metric: number | null
   metrics?: Record<string, number>
   description?: string
@@ -92,8 +105,7 @@ export interface LedgerHook {
 export type LedgerEntry = LedgerConfig | LedgerRun | LedgerHook
 
 /**
- * Partial run record accepted by pure analysis helpers (`isStopReached`,
- * `detectDoomLoop`, `detectPlateau`, `directionLabel`).
+ * Partial run record used to count attempts and evaluate stopping conditions.
  */
 export interface RunLike {
   type?: 'run'
@@ -136,12 +148,9 @@ export interface SessionConfig {
   maxIterations?: number
   consecutiveFailures?: number
   workingDir?: string
-  auditBypass?: boolean
   autoresearchOff?: boolean
   isolationMode?: IsolationMode
   benchmarkHashes?: { measure: string | null; checks: string | null } | null
-  /** Service-managed: whether the latest `run_experiment` failed checks. */
-  pendingChecksFailed?: boolean
   [key: string]: unknown
 }
 
@@ -218,6 +227,8 @@ export interface EvaluatorRequest {
   readonly workCwd: string
   readonly projectCwd: string
   readonly command: string
+  /** Absolute frozen script selected by the service for the built-in evaluator. */
+  readonly measurePath?: string | undefined
   readonly metricName: string | undefined
   readonly timeoutMs: number
   readonly checksTimeoutMs: number

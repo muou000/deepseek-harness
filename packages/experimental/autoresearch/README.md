@@ -1,5 +1,5 @@
 ---
-description: "Autonomous metric-driven experiment loop service, native tools, guardrails, slash command, bundled skills, and RSI extension seams."
+description: "Compare code changes against a fixed benchmark, commit improvements, and roll back rejected trials in a Git worktree."
 kind: "package-reference"
 ---
 
@@ -9,13 +9,14 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@muou000/dsh-autoresearch` provides a native DeepSeek Harness implementation of the autoresearch autonomous experiment loop. Each Session resolves its own project and research directory (`workingDir` in `.auto/config.json`), runs benchmarks through a pluggable `AutoresearchEvaluator` seam, commits or reverts changes through a pluggable `AutoresearchWorkspaceIsolation` seam, protects frozen benchmark scripts with a monotonic `ctx.tools.guard()` rule, injects ledger memory on `agent/pre-step`, and continues unfinished loops on `agent/turn-stopping`.
+Use Autoresearch when you can measure success and want to try one code change at a time. Start from a clean Git worktree and measure the unchanged code first. Each trial either commits an improvement or rolls back the candidate. A target and iteration limits tell you when to stop.
 
 ## Table of Contents
 
 - [Use this package](#use-this-package)
 - [Configuration](#configuration)
-- [RSI Extension Seams](#rsi-extension-seams)
+- [Understand the implementation](#understand-the-implementation)
+- [Further Exploration](#further-exploration)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 - [Dev Note](#dev-note)
@@ -27,58 +28,83 @@ English | [中文](README.zh.md)
 
 Mount `@muou000/dsh-autoresearch` directly or enable `@muou000/dsh-autoresearch-bundle`.
 
-Import experiment helpers such as `readLedger` and `parseMetricLines` from `@muou000/dsh-autoresearch/api`. Keep plugin registration, `AutoresearchService`, `AutoresearchError`, and type imports at the package root.
-
 ```yaml
 - id: autoresearch
   name: '@muou000/dsh-autoresearch'
 ```
 
-### Native tools
+Start with `/autoresearch <goal>`. By default, Autoresearch reuses the current linked Git worktree or creates one from the main checkout. Use `/autoresearch --in-place <goal>` only if you want commits and rollbacks in the current checkout. Keep unrelated edits out of the experiment directory.
 
-- `init_experiment` — start or advance a segment in `.auto/log.jsonl`. Defaults to `worktree` isolation, automatically creating or entering a linked Git worktree when not already in one (pass `isolation_mode: "in-place"` to operate in the current checkout).
-- `run_experiment` — execute the benchmark command (with `repeat` median aggregation, drift detection, `.auto/measure.*` lock, `.auto/checks.*` backpressure, and `before.*` hook).
-- `log_experiment` — audit invariants, commit on `keep` or roll back otherwise, automatically persist `worktree` and `branch` when running in a linked worktree alongside optional RSI lineage fields (`parentRunId`, `agentSessionId`, `evaluator`), and run `after.*` hook.
-- `export_dashboard` — write static `autoresearch-dashboard.html` and start a per-workspace loopback live SSE dashboard server.
-- `clear_experiments` — delete `.auto/log.jsonl` while preserving scripts and charter.
-- `finalize_experiments` — pure Node/TS split of kept commits into non-overlapping topic branches (`autoresearch/<goal>/NN-<slug>`).
+### Measure a baseline
+
+Each segment in `.auto/log.jsonl` compares trials against one baseline. Set up the benchmark in the experiment directory before changing code.
+
+1. For the built-in evaluator, create `.auto/measure.*` (for example, `.auto/measure.mjs`) that prints a finite `METRIC name=value` for each run. Add `.auto/checks.*` if you need a separate correctness check.
+2. Call `init_experiment` with the exact `metric_name` and `direction` (`lower` or `higher`). Optionally set a numeric `target` and list extra fixed inputs under `.auto/` in `benchmark_files`, for example `[".auto/data.json"]`. If the scripts or declared inputs change, the plugin blocks both measurement and logging.
+3. Call `run_experiment` on unchanged code. Omit `command` for the built-in evaluator: it runs the frozen script without extra arguments. Log a successful baseline with `log_experiment` using `status: "noop"` and `description: "baseline"`.
+
+### Evaluate a change
+
+Make one change and call `run_experiment` again. With `repeat` (1–10), the built-in evaluator stops at the first error, timeout, or missing primary metric. If all samples succeed, it returns the median and runs any checks once. `duration_ms` sums the measurement times; `checks.duration_ms` reports check time separately.
+
+Call `log_experiment` before editing again. Pass the latest `measurement_id` from `run_experiment` or omit it to use the latest result in the same session and checkout. Optional `metric` and `metrics` can only confirm measured values. Put other observations in `asi`. If the candidate changes during or after measurement, inspect it and measure again.
+
+| Status | When to use it | Git effect |
+|---|---|---|
+| `keep` | The change beats the best retained value, passes checks, and meets any secondary constraints. | Commit |
+| `discard` | Reject a successful trial, even an improvement, for example because of complexity or a secondary regression. | Roll back |
+| `crash` | The benchmark failed, timed out, or did not report the primary metric. | Roll back |
+| `checks_failed` | The benchmark passed but a correctness check ran and failed. | Roll back |
+| `noop` | Record a baseline or verification on unchanged code. | None |
+
+`noop` neither consumes an iteration nor resets consecutive failures. Only retained improvements count toward progress. Stop when `stop_reason` is non-null: the baseline or a kept value reached the target, the iteration or consecutive failure limit was reached, progress plateaued, or you passed `finish: true` on the last decision. A stopped segment cannot resume.
 
 ### Slash command
 
-- `/autoresearch [<goal>]` — arm and start or resume the loop (creates or enters an isolated linked worktree for fresh sessions when `defaultIsolationMode` is `worktree`).
-- `/autoresearch --in-place [<goal>]` — start a session directly in the current checkout without creating a worktree.
-- `/autoresearch --worktree [<name>] [<goal>]` — explicitly create or enter the named worktree before starting or resuming.
-- `/autoresearch worktree [status|exit|<name>]` — inspect registered worktrees, leave the current linked worktree back to its source checkout, or enter/create a worktree with `.auto/` scaffolding synced.
-- `/autoresearch status | off | on | export | clear | finalize [<groups.json>]` — deterministic management without spending a model turn.
+- `/autoresearch` starts or resumes an unfinished experiment. If the segment has stopped, the command reports status. Use `/autoresearch <new goal>` for a new segment or `/autoresearch status` to inspect progress without starting work.
+- `/autoresearch off` pauses automatic continuation; `/autoresearch on` allows it again. Neither wakes the session nor disables explicit tool calls.
+- `/autoresearch worktree status` lists worktrees. To switch, leave the current linked worktree with `/autoresearch worktree exit`, then use `/autoresearch --worktree <name> <goal>` from the source checkout.
+- `/autoresearch export` writes `autoresearch-dashboard.html` on demand and starts a live dashboard on the loopback interface. `/autoresearch clear` deletes the ledger but leaves the scripts and `.auto/prompt.md`.
+- `/autoresearch export --archive` saves the ledger and static dashboard in a fresh `.auto/exports/` subdirectory in the primary checkout. It starts no server. Use it before removing a temporary worktree.
+- `/autoresearch finalize <groups.json>` splits kept commits into topic branches with non-overlapping files. Without a file, `/autoresearch finalize` asks the agent to group the commits.
+
+-----
 
 <a id="configuration"></a>
 ## Configuration
 
-| Field | Default | Meaning |
-|---|---|---|
-| `maxIterations` | `20` | Default segment iteration cap (overridable via `.auto/config.json`). |
-| `consecutiveFailures` | `3` | Consecutive failure threshold before suggesting stop. |
-| `benchmarkTimeoutMs` | `600000` | Default wall-clock timeout for benchmark commands. |
-| `checksTimeoutMs` | `300000` | Default wall-clock timeout for `.auto/checks.*`. |
-| `hookTimeoutMs` | `30000` | Default wall-clock timeout for `.auto/hooks/before.*` and `after.*`. |
-| `plateauWindow` | `5` | Trailing valid-run window for plateau detection. |
-| `plateauMinImprovement` | `0.01` | Minimum relative improvement over the plateau window. |
-| `autoContinue` | `true` | Enable bounded continuation on `agent/turn-stopping`. |
-| `maxAutoContinuations` | `20` | Maximum consecutive automatic continuations per user prompt. |
-| `defaultIsolationMode` | `'worktree'` | Default isolation mode (`'worktree'` or `'in-place'`) for new segments. |
-| `worktreeDirectory` | `'.agents/worktrees'` | Relative pool directory used by the native `git worktree` fallback. |
-| `worktreeNamePrefix` | `'autoresearch-'` | Prefix for automatically generated worktree branch and directory names. |
+Use the normal DSH tool loop for trials and [Goal](../../goal/goal/README.md) for a long-running objective. `autoContinue` defaults to `false`. Set it to `true` to allow brief prompts after progress in the current turn, up to `maxAutoContinuations`.
+
+The project’s `.auto/config.json` can set `workingDir`, `maxIterations`, and `consecutiveFailures`. An explicit `isolation_mode` overrides project `isolationMode`, which overrides plugin `defaultIsolationMode`. See the [configuration catalog](../../../docs/config-catalog.md#muou000dsh-autoresearch) and [defaults](src/service.ts).
+
+-----
+
+<a id="understand-the-implementation"></a>
 
 <a id="rsi-extension-seams"></a>
-## RSI Extension Seams
+## Understand the implementation
 
-`getState` returns `AutoresearchSessionState`, reconstructed from the experiment ledger. `resolvedConfig` exposes the validated `AutoresearchResolvedConfig`. The package also exports these types as `SessionState` and `ResolvedConfig`, respectively.
+<details>
+<summary>Experiment state and extension points — click to expand</summary>
 
-`AutoresearchService` accepts two built-in `IsolationMode` values: `worktree` and `in-place`. An explicit choice overrides `isolationMode` in `.auto/config.json`, which overrides `defaultIsolationMode`. `registerEvaluator` accepts an `AutoresearchEvaluator` to run benchmarks. `registerIsolation` accepts an `AutoresearchWorkspaceIsolation` to inspect the checkout, commit changes, and roll them back. Each registration returns a Cordis disposer that restores the previous provider with the same `id`, if any.
+Import experiment helpers such as `readLedger` and `parseMetricLines` from `@muou000/dsh-autoresearch/api`. Keep plugin registration, `AutoresearchService`, `AutoresearchError`, and type imports at the package root.
 
-`getWorktreeInfo` returns `WorktreeInfo` for a Git checkout or `null` outside one. `ensureWorktree` returns a `WorktreeSessionResult` identifying the path, branch, backend, whether it created the worktree, and which files it synced. `exitWorktree` returns a `WorktreeExitResult` with the path, branch, repository root, and backend. Both operations use `@deepseek-ai/dsh-experimental-worktree` (`ctx.worktrees`) when mounted and native Git otherwise.
+`getState` rebuilds segment state from the [ledger](src/ledger.ts). The [service](src/service.ts) checks the branch, revision, and frozen inputs against the segment and ties the latest [measurement](src/measurement.ts) to the current candidate. An unlogged result is held in memory: measure again after a service restart.
 
-`InitExperimentInput` starts a segment, `RunExperimentInput` specifies the benchmark command, and `LogExperimentInput` records the outcome. To split kept commits, pass a `FinalizeGroupsSpec` with ordered groups and their last commits to `finalizeExperiments`. The `FinalizeResult` lists the topic branches, base, goal, original branch, and merge base.
+`registerEvaluator` supplies an `AutoresearchEvaluator` for measurements. `registerIsolation` supplies an `AutoresearchWorkspaceIsolation` for inspection, commits, and rollbacks. Disposing a registration restores the previous provider with the same `id`, if any. Worktree operations prefer `ctx.worktrees` when available and otherwise use native Git.
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## Further Exploration
+
+- [Setup](skills/autoresearch/references/setup-guide.md) — prepare the benchmark and baseline.
+- [Trial protocol](skills/autoresearch/references/loop-protocol.md) — handle failures and stale measurements.
+- [Iteration hooks](skills/autoresearch-hooks/SKILL.md) — run optional scripts before measurement and after logging.
+
+-----
 
 <a id="model-experience"></a>
 ## Model Experience
@@ -87,7 +113,7 @@ Import experiment helpers such as `readLedger` and `parseMetricLines` from `@muo
 
 #### What the model sees
 
-With `ctx.tools` mounted, the model can call `init_experiment`, `run_experiment`, `log_experiment`, `export_dashboard`, `clear_experiments`, and `finalize_experiments`.
+With `ctx.tools` mounted, the model can call `init_experiment`, `run_experiment`, `log_experiment`, `export_dashboard`, `clear_experiments`, and `finalize_experiments`. The [tool results](src/tools.ts) include the outcome and `measurement_id` after measurement, then the baseline, best kept value, attempts, and `stop_reason` after logging.
 
 #### Token effect
 
@@ -97,27 +123,27 @@ Each request that advertises the tools carries their six definitions. Calls add 
 
 The definitions stay stable across trials. Changing which tools the request advertises can invalidate the cached prefix from the tool list onward.
 
-### Ledger summaries and continuation
+### Commands and continuation
 
 #### What the model sees
 
-Unless the loop is off, the `agent/created` hook injects a hint when `.auto/log.jsonl` exists. Once a configured segment has runs, `agent/pre-step` appends a summary on entry. With `autoContinue` enabled, `agent/turn-stopping` can steer the agent to continue until a stop condition, plateau, or continuation limit. These messages carry source `autoresearch`.
+An explicit [start or resume command](src/commands.ts) supplies task and segment context. With `autoContinue` enabled, a successful `log_experiment` in the current turn can trigger this prompt at turn end for an unfinished segment: `Continue only if another focused experiment is worthwhile. Otherwise summarize and stop.`
 
 #### Token effect
 
-The hint appears once at agent creation. Each eligible step adds a summary, and each automatic continuation adds a prompt. A user message resets the `maxAutoContinuations` counter.
+Starting or resuming adds task context once. Each continuation adds one short prompt. Ordinary steps do not receive repeated ledger summaries.
 
 #### KV Cache effect
 
-The plugin appends messages instead of rewriting earlier turns. Updated results change the new summary, not the preceding request prefix.
+The plugin appends messages without rewriting the previous request prefix.
 
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **Session-level worktree isolation** — `worktree` runs the segment in one linked Git worktree and refuses to commit or roll back in the main checkout. It does not create parallel worktrees per trial or merge results from multiple agents.
+- **Shared checkout** — Git operations cover staged, unstaged, and non-ignored untracked candidate files in the experiment directory, excluding `.auto/` and the dashboard. Unrelated edits there can be committed or rolled back with the trial.
+- **Isolation** — trials share one worktree per segment. The plugin does not merge parallel trials from different agents.
 - **Evaluators** — only `shell-script` ships with the plugin. DSH benchmarks and child-DSH evaluations require a separate provider registered with `registerEvaluator`.
-- **Single-checkout `git add -A` inside active checkout** — unrelated dirty files outside `.auto/` in the active checkout (or worktree) are committed on `keep`; start each session on a clean baseline commit.
 
 -----
 

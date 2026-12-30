@@ -30,11 +30,11 @@ Enable **Autoresearch** in Plugins, or pass `--patch packages/experimental/autor
 
 #### What the model sees
 
-When enabled, the bundle mounts [`@muou000/dsh-autoresearch`](../autoresearch/README.md#model-experience), which provides six tools and messages about experiment progress. The bundle adds no messages of its own.
+The [profile patch](cordis.patch.yml) mounts [`@muou000/dsh-autoresearch`](../autoresearch/README.md#model-experience). The plugin provides six tools. Progress is available in tool results and on explicit resume, not as a summary added to every step. The bundle adds no messages of its own.
 
 #### Token effect
 
-The disabled bundle adds no tokens. When enabled, the plugin contributes tool definitions, tool results, and messages for active experiments.
+The disabled bundle adds no tokens. Enabling it adds tool definitions; calls add arguments and results. Automatic continuation prompts are off by default.
 
 #### KV Cache effect
 

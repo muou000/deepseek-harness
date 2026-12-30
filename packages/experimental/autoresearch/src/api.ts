@@ -25,21 +25,17 @@ export {
 } from './paths.ts'
 export {
   METRIC_RE,
-  computeConfidence,
-  detectDoomLoop,
   detectPlateau,
-  directionLabel,
-  hypothesesSimilar,
+  iterationCount,
+  stopReason,
   isBetter,
   isStopReached,
   median,
-  normalizeHypothesis,
   parseMetricLines,
   unwrapMeasureCommand,
 } from './experiment.ts'
 export {
   appendLedgerEntry,
-  confidenceForSegment,
   deltaFor,
   ensureAutoDir,
   patchSessionConfig,

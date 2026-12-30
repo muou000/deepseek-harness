@@ -1,76 +1,28 @@
 ---
 name: autoresearch
-description: Run an autonomous metric-driven experiment loop in DeepSeek Harness. Set a goal and a mechanical metric, then iterate: modify code, run the benchmark, keep improvements, revert regressions, and repeat using native autoresearch tools.
+description: "Use the native DeepSeek Harness experiment tools to measure a baseline, try focused changes, and keep or revert them against a fixed benchmark."
 ---
 
 # Autoresearch
 
-Set a goal, pick a mechanical metric, and let the loop iterate. The native DSH `autoresearch` tools own timing, metric parsing, Git commit/revert, ledger auditing, dashboards, and topic-branch finalization; you choose the hypotheses and make the code changes.
+Use this workflow for a user-authorized optimization with a reproducible metric. Agree on scope, success criteria, and a budget. `keep` creates a Git commit; `discard`, `crash`, and `checks_failed` roll back candidate changes. Do not run trials alongside unrelated edits or if the user prohibits these Git operations.
 
-## Security invariants (never violate)
+## Start or resume
 
-1. **Never modify `.auto/measure.*` or `.auto/checks.*`**: the metric and correctness gate are frozen. The monotonic `ctx.tools.guard()` hook denies writes to them across `write`, `edit`, `str_replace_editor`, and `apply_patch`.
-2. **Never run arbitrary commands through `run_experiment` when `.auto/measure.*` exists**: it accepts only invocations of the frozen benchmark script (cross-platform: `.sh`, `.ps1`, `.mjs`, `.ts`, `.js`, `.cmd`, `.bat`).
-3. **Never keep a run whose correctness checks failed.**
-4. **Only touch files inside the agreed scope**; one focused change per experiment.
-   4b. **Benchmark drift**: if `run_experiment` returns `benchmark_drift: true`, a frozen script changed or was deleted since session start, so metrics are no longer comparable. Start a new segment with `init_experiment` or confirm the change with the user.
-5. **Do not call experiment tools without a session**: the `tools/pre-execute` gate denies them when `.auto/log.jsonl` is absent. Start with `/autoresearch <goal>`.
-6. Pause automatic continuation and resume hints with `/autoresearch off`; resume with `/autoresearch` or `/autoresearch on`.
+1. Check the active worktree, `.auto/prompt.md`, and the latest segment in `.auto/log.jsonl` if present. Resume only an unfinished segment for the same task. Never open another segment to bypass a stop condition.
+2. For a new segment, follow [Setup](references/setup-guide.md). Reuse a clean linked Git worktree. Before `init_experiment`, prepare `.auto/measure.*` for the built-in evaluator, optional `.auto/checks.*`, and any extra fixed inputs under `.auto/`. Pass their paths in `benchmark_files` and the numeric threshold in `target` when applicable.
+3. If the segment has no baseline, call `run_experiment` before editing code. Record a successful baseline with `log_experiment` using `status: "noop"` and a description. Stop if the baseline meets the target. If it fails, log the measured failure and diagnose it before trying changes.
 
-## Session state (all under `.auto/`)
+## Run one trial at a time
 
-- `log.jsonl`: append-only ledger of `config`, `run`, and `hook` rows (single source of truth). Optional RSI fields (`parentRunId`, `worktree`, `branch`, `agentSessionId`, `evaluator`) stay omitted in single-agent linear mode.
-- `prompt.md`: session charter (goal / metric / scope / Off Limits / What's Been Tried).
-- `measure.mjs` / `measure.sh` / `measure.ps1`: frozen benchmark printing `METRIC name=value` lines. Prefer `.mjs` for cross-platform Windows + POSIX portability.
-- `checks.mjs` / `checks.sh` / `checks.ps1`: optional frozen correctness gate run after a passing benchmark.
-- `config.json`: optional per-project overrides (`maxIterations`, `consecutiveFailures`, `workingDir`, `isolationMode`, `auditBypass`, `autoresearchOff`).
-- `ideas.md`: optional hypothesis backlog.
+1. Choose one hypothesis from the results so far. Edit only the agreed files. Never change the benchmark, checks, or declared inputs in an active segment.
+2. Call `run_experiment`. Omit `command` for the built-in evaluator. Use the same `repeat` count as the baseline for noisy workloads. Do not edit the candidate between measurement and logging.
+3. Call `log_experiment` with the returned `measurement_id`, a short `description`, and the appropriate [status](references/loop-protocol.md). You can omit the ID to use the latest measurement in this session and checkout. Omit `metric` and `metrics`; never invent or substitute values. If a tool error produced no measurement, resolve it before logging.
+4. Keep only a strict improvement that passes checks and meets the other requirements. Discard an improvement if it adds too much complexity or regresses another metric. Use `crash` for benchmark errors and `checks_failed` only for an actual check failure.
+5. Set `finish: true` on the last log call when ending early. Stop when `stop_reason` is non-null, including when the baseline reaches the target. Report the baseline, best retained value, kept changes, and reason for stopping.
 
-## Native tools
+Use the normal DSH tool loop. For work spanning turns, see [Continuation and Goal](references/unattended.md). Export a dashboard, clear history, split commits into branches, or schedule work only on explicit request.
 
-- `init_experiment` — start or advance a segment (defaults to `isolation_mode: "worktree"`, creating or entering a linked Git worktree when not already in one; supports optional `worktree_name`, `worktree_from`, `isolation_mode`, and `evaluator`).
-- `run_experiment` — run the benchmark (`repeat: 1-10` returns median metric) and optional correctness gate.
-- `log_experiment` — audit and record the outcome (`keep` commits with `experiment:` prefix; `discard`/`crash`/`checks_failed` roll back while preserving `.auto/`; automatically records `worktree` and `branch` when in a linked worktree and supports optional `parent_run_id`).
-- `export_dashboard` — write `autoresearch-dashboard.html` and start a per-workspace loopback live SSE dashboard server.
-- `clear_experiments` — delete `.auto/log.jsonl` while preserving scripts and charter.
-- `finalize_experiments` — pure Node/TS split of kept commits into non-overlapping topic branches (`autoresearch/<goal>/NN-<slug>`).
+A local dashboard and ledger disappear with a temporary worktree. For durable delivery, offer `/autoresearch export --archive` before worktree cleanup. It copies both to a fresh directory in the primary checkout; do not write there without permission.
 
-## Commands
-
-- `/autoresearch <goal>` — arm and start or resume the loop (creates or enters an isolated worktree for fresh sessions by default).
-- `/autoresearch --in-place <goal>` — start directly in the current checkout without creating a worktree.
-- `/autoresearch --worktree [<name>] <goal>` — explicitly create or enter the named worktree before starting or resuming.
-- `/autoresearch worktree [status|exit|<name>]` — inspect worktrees, return to the source checkout, or enter/create a worktree with `.auto/` scaffolding synced.
-- `/autoresearch status` — print current segment metrics and worktree isolation state without a model turn.
-- `/autoresearch off` / `/autoresearch on` — pause or resume auto-continuation and hints.
-- `/autoresearch export` — export static HTML and ensure the live dashboard URL is running.
-- `/autoresearch clear` — reset `.auto/log.jsonl`.
-- `/autoresearch finalize [<groups.json>]` — split kept commits into clean topic branches.
-
-## The loop
-
-1. Read `.auto/prompt.md` and the injected ledger memory. Check whether the latest result invalidates a previous discard's `asi.rollback` reason; if retrying a discarded idea, set `asi.revisits_run: <run number>`.
-2. Make **one focused change** inside the agreed scope.
-3. Call `run_experiment` (use `repeat: 3` for noisy metrics and log `median_metric`).
-4. Call `log_experiment` with `asi: { hypothesis, next_action_hint, rollback }`.
-   - Keep only when improved and checks passed.
-   - Ledger invariants are enforced before any Git write.
-5. Respect `confidence`, `plateau`, and `doom_loop`:
-   - low confidence (`red`/`yellow`) → re-measure with `repeat: 3` before stacking structural changes.
-   - `plateau: true` → confirm with `repeat: 3`, start a new segment, or summarize.
-   - `doom_loop: true` → switch to a structurally different direction.
-6. When finished, run `/autoresearch export` and optionally `/autoresearch finalize`.
-
-## Iteration hooks (optional)
-
-Place `before.*` or `after.*` (`.mjs`, `.ts`, `.js`, `.ps1`, `.sh`, `.cmd`, `.bat`) under `.auto/hooks/` (fail-open, 30s timeout, stdout ≤ 8KB → `before_steer` / `after_steer`). See the `autoresearch-hooks` skill for the payload contract.
-
-## Unattended runs
-
-DeepSeek Harness provides native bounded same-session continuation on `agent/turn-stopping` (controlled by `autoContinue` and `maxAutoContinuations` in plugin config). For long-running cross-turn schedules, use DSH's native `schedule_create` / `schedule_list` / `schedule_edit` tools only when the user explicitly authorizes unattended operation. See `references/unattended.md`.
-
-## References
-
-- Setup guide: `references/setup-guide.md`
-- Full loop protocol: `references/loop-protocol.md`
-- Unattended continuation: `references/unattended.md`
+For optional `.auto/hooks/before.*` and `.auto/hooks/after.*` scripts, load the `autoresearch-hooks` skill.

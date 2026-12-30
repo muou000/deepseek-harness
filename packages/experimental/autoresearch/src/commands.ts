@@ -10,10 +10,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandDefinitionId, CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
+import { renderDashboard } from './dashboard.ts'
+import { iterationCount, stopReason } from './experiment.ts'
 import { isGitRepo } from './git.ts'
 import { autoPaths } from './paths.ts'
 import type { IsolationMode } from './types.ts'
-import { inspectWorktree, listWorktrees } from './worktree.ts'
+import { archiveExperiment, inspectWorktree, listWorktrees } from './worktree.ts'
 
 const DEFINITION_ID = brandString<CommandDefinitionId>('@muou000/dsh-autoresearch')
 
@@ -22,11 +24,14 @@ function renderStatus(ctx: Context, projectCwd: string): string {
   const off = ctx.autoresearch.isOff(projectCwd)
   const state = ctx.autoresearch.getState(projectCwd)
   const maxIter = state.maxIterations ?? ctx.autoresearch.resolvedConfig.maxIterations
-  const effectiveIsolation = state.config?.isolationMode ?? ctx.autoresearch.resolveIsolationMode(projectCwd)
+  if (!state.config) return 'No active experiment segment. Start with /autoresearch <goal>.'
+  const reason = stopReason(state, maxIter)
+  const status = off ? 'paused' : 'active'
+  const effectiveIsolation = state.config.isolationMode ?? ctx.autoresearch.resolveIsolationMode(projectCwd)
   const wtInfo = ctx.autoresearch.getWorktreeInfo(projectCwd)
   const backend = ctx.autoresearch.hasWorktreeRuntime() ? 'dsh-worktree' : 'git-worktree fallback'
   const lines = [
-    `Autoresearch status (${off ? 'paused' : 'active'})`,
+    `Autoresearch status (${reason ? 'stopped' : status})`,
     `Research dir: ${workCwd}`,
     `Isolation: ${effectiveIsolation}`,
     `Worktree backend: ${backend}`,
@@ -36,20 +41,13 @@ function renderStatus(ctx: Context, projectCwd: string): string {
     lines.push(`Branch: ${wtInfo.branch || 'detached'}`)
     lines.push(`Repository root: ${wtInfo.repositoryRoot}`)
   }
-  if (!state.config) {
-    lines.push('No active experiment segment (.auto/log.jsonl).')
-    lines.push('Start with: /autoresearch <goal>')
-    return lines.join('\n')
-  }
   const kept = state.runs.filter(r => r.status === 'keep').length
   lines.push(`Segment ${state.segment}: ${state.config.name}`)
   lines.push(`Metric: ${state.config.metricName} (${state.config.direction})`)
-  lines.push(`Runs: ${state.runs.length}/${maxIter} (kept: ${kept})`)
-  lines.push(`Baseline: ${state.baseline ?? '—'} | Best: ${state.best ?? '—'}`)
-  if (state.confidence) {
-    lines.push(`Confidence: ${state.confidence.level} (${state.confidence.confidence.toFixed(2)})`)
-  }
-  if (state.plateau) lines.push('Plateau: detected (<1% improvement over trailing window)')
+  lines.push(`Attempts: ${iterationCount(state.runs)}/${maxIter} (kept: ${kept}, records: ${state.runs.length})`)
+  lines.push(`Baseline: ${state.baseline ?? '—'} | Best: ${state.best ?? state.baseline ?? '—'}`)
+  if (state.config.target !== undefined) lines.push(`Target: ${state.config.target}`)
+  if (reason) lines.push(`Stopped: ${reason}`)
   const dash = ctx.autoresearch.dashboards.info(workCwd)
   if (dash) lines.push(`Live dashboard: ${dash.url}`)
   return lines.join('\n')
@@ -124,17 +122,22 @@ async function handleAutoresearchCommand(ctx: Context, invocation: CommandInvoca
       ctx.autoresearch.setOff(projectCwd, true)
       return {
         kind: 'success',
-        text: 'Autoresearch auto-resume and loop continuation paused (autoresearchOff: true). Resume anytime with /autoresearch or /autoresearch on.',
+        text: 'Automatic continuation paused. Use /autoresearch to explicitly resume.',
       }
     }
     if (sub === 'on') {
       ctx.autoresearch.setOff(projectCwd, false)
       return {
         kind: 'success',
-        text: 'Autoresearch auto-resume and loop continuation enabled (autoresearchOff: false).',
+        text: 'Pause cleared. Use /autoresearch to explicitly resume.',
       }
     }
     if (sub === 'export') {
+      if (rest === '--archive') {
+        const { file, ledger } = archiveExperiment(workCwd, renderDashboard(ctx.autoresearch.getState(projectCwd)))
+        return { kind: 'success', text: `Static file: ${file}\nLedger: ${ledger}` }
+      }
+      if (rest) return { kind: 'error', text: 'Usage: /autoresearch export [--archive]' }
       const exported = await ctx.autoresearch.exportDashboard(projectCwd)
       return {
         kind: 'success',
@@ -183,16 +186,8 @@ async function handleAutoresearchCommand(ctx: Context, invocation: CommandInvoca
       }
     }
 
-    ctx.autoresearch.armSession(invocation.agent.id)
-    if (ctx.autoresearch.isOff(projectCwd)) {
-      ctx.autoresearch.setOff(projectCwd, false)
-    }
-
     let activeProjectCwd = projectCwd
-    let activeWorkCwd = workCwd
-    let paths = autoPaths(activeWorkCwd)
-    let hasLog = existsSync(paths.log)
-    let canResume = hasLog && existsSync(paths.prompt)
+    const hasLog = existsSync(autoPaths(workCwd).log)
     const effectiveMode = ctx.autoresearch.resolveIsolationMode(activeProjectCwd, requestedMode)
     let worktreeNote = ''
 
@@ -206,38 +201,42 @@ async function handleAutoresearchCommand(ctx: Context, invocation: CommandInvoca
           ...goal.length > 0 ? { hint: goal } : {},
         })
         activeProjectCwd = ctx.autoresearch.resolveProjectDir(invocation.agent)
-        activeWorkCwd = ctx.autoresearch.resolveWorkDir(activeProjectCwd)
-        paths = autoPaths(activeWorkCwd)
-        hasLog = existsSync(paths.log)
-        canResume = hasLog && existsSync(paths.prompt)
         const synced = wt.syncedFiles.length > 0 ? ` (synced: ${wt.syncedFiles.join(', ')})` : ''
         worktreeNote = `Worktree: ${wt.path} [${wt.branch || 'detached'}] (${wt.backend})${synced}`
       }
     } else if (hasLog && effectiveMode === 'worktree') {
-      const currentWt = inspectWorktree(activeWorkCwd)
+      const currentWt = inspectWorktree(workCwd)
       if (currentWt !== null && !currentWt.isLinkedWorktree) {
         worktreeNote = 'Note: resuming existing ledger in main checkout; run `/autoresearch worktree` to isolate future trials.'
       }
     }
 
-    const initStep = requestedMode === 'in-place'
-      ? '3. Call `init_experiment` with `isolation_mode: "in-place"`, run a baseline pass, log it, and start iterating.'
-      : '3. Call `init_experiment`, run a baseline pass, log it, and start iterating.'
+    const state = ctx.autoresearch.getState(activeProjectCwd)
+    const reason = stopReason(state, state.maxIterations ?? ctx.autoresearch.resolvedConfig.maxIterations)
+    if (reason && !goal) {
+      return { kind: 'success', text: `${renderStatus(ctx, activeProjectCwd)}\nUse /autoresearch <new goal> to start a new segment.` }
+    }
+    ctx.autoresearch.armSession(invocation.agent.id)
+    if (ctx.autoresearch.isOff(activeProjectCwd)) ctx.autoresearch.setOff(activeProjectCwd, false)
+    const canResume = Boolean(state.config?.benchmark && !reason)
+    const isolation = requestedMode === 'in-place' ? ' with isolation_mode: "in-place"' : ''
     const steps = canResume
       ? [
-        'Enter autoresearch mode and RESUME the active experiment session:',
-        '1. Read `.auto/prompt.md` and the current ledger summary.',
-        '2. Continue the loop: one focused change → `run_experiment` → `log_experiment` (`keep`/`discard`/`crash`/`checks_failed`).',
-        '3. Respect frozen benchmark files (`.auto/measure.*`, `.auto/checks.*`).',
+        'Resume only if the goal and benchmark still match. Otherwise initialize a new segment.',
+        renderStatus(ctx, activeProjectCwd),
+        `Last decision: ${state.lastRun?.status ?? 'no baseline'}; ${state.lastRun?.asi?.next_action_hint?.slice(0, 180) ?? ''}`,
       ]
       : [
-        'Enter autoresearch mode and SET UP a new experiment session:',
-        '1. Load the `autoresearch` skill for the setup protocol.',
-        '2. Pick a mechanical metric (`METRIC name=value`), create frozen `.auto/measure.mjs` (or `.sh`/`.ps1`), optional `.auto/checks.*`, and write `.auto/prompt.md`.',
-        initStep,
+        'Prepare .auto/measure.* and optional checks.* on a clean checkout. Set target for bounded metrics.',
+        `Call init_experiment${isolation}, measure the unchanged baseline and record it as noop.`,
       ]
-    const goalLabel = canResume ? 'Additional context' : 'Goal'
-    const promptText = [...steps, worktreeNote, goal ? `\n${goalLabel}: ${goal}` : ''].filter(Boolean).join('\n')
+    const promptText = [
+      'Load the autoresearch skill. Use one focused change per attempt. Respect the agreed scope and stop conditions.',
+      ...steps,
+      'Run experiments in this turn. Stop when further gains are not worthwhile. Summarize once; export only on request.',
+      worktreeNote,
+      goal ? `Goal: ${goal}` : '',
+    ].filter(Boolean).join('\n')
 
     invocation.agent.followup(createUserMessage({
       content: [{ type: 'text', text: promptText }],
@@ -267,7 +266,7 @@ export function registerAutoresearchCommand(ctx: Context): void {
     definitionId: DEFINITION_ID,
     name: 'autoresearch',
     description: 'Start, resume, inspect, manage worktrees, pause, export, clear, or finalize an autoresearch experiment loop',
-    input: { hint: '[<goal>|--in-place <goal>|--worktree [<name>] <goal>|status|worktree [status|exit|<name>]|off|on|export|clear|finalize [<groups.json>]]' },
+    input: { hint: '[<goal>|--in-place <goal>|--worktree [<name>] <goal>|status|worktree [status|exit|<name>]|off|on|export [--archive]|clear|finalize [<groups.json>]]' },
     handler: invocation => handleAutoresearchCommand(ctx, invocation),
   })
 }

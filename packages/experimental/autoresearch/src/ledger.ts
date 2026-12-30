@@ -5,11 +5,10 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { computeConfidence, detectPlateau, isBetter } from './experiment.ts'
+import { segmentStats } from './experiment.ts'
 import { AUTO_DIR, CONFIG_FILE, DASHBOARD_FILE, LOG_FILE } from './paths.ts'
 import type {
-  Confidence,
-  Direction,
+  LedgerConfig,
   LedgerEntry,
   LedgerRun,
   SessionConfig,
@@ -65,92 +64,42 @@ export interface RebuildStateOptions {
 }
 
 /**
- * Compute MAD confidence over a segment's run list.
- * @param runs - segment runs in order.
- * @param direction - optimization direction.
- * @returns confidence reading, or `null` when insufficient data exists.
- */
-export function confidenceForSegment(
-  runs: readonly LedgerRun[],
-  direction: Direction,
-): Confidence | null {
-  let baseline: number | null = null
-  let best: number | null = null
-  const values: number[] = []
-  for (const r of runs) {
-    if (baseline == null && r.metric != null) baseline = r.metric
-    if (r.status === 'keep' && r.metric != null) {
-      if (best == null || isBetter(r.metric, best, direction)) best = r.metric
-    }
-    if (r.metric != null && Number.isFinite(r.metric)) values.push(r.metric)
-  }
-  if (values.length === 0) return null
-  return computeConfidence({ values, baseline, best })
-}
-
-/**
- * Rebuild current segment state from `<cwd>/.auto/log.jsonl`.
- * - Each `config` entry advances the segment and resets `runs`, `baseline`, and `best`.
- * - `baseline` is the first non-null metric in the segment; `best` is the best kept metric.
- * - `keep` and `noop` reset the consecutive-failure streak.
+ * Rebuild the active segment from `.auto/log.jsonl`. Only the attempt total spans segments.
  * @param cwd - effective research directory.
  * @param options - iteration cap, failure threshold, and plateau settings.
- * @returns reconstructed session state.
+ * @returns current runs, retained metrics and stop conditions. Legacy confidence snapshots stay on their rows.
  */
 export function rebuildState(cwd: string, options: RebuildStateOptions = {}): SessionState {
-  const entries = readLedger(cwd)
-  const state: SessionState = {
-    config: null,
-    segment: 0,
-    runs: [],
-    baseline: null,
-    best: null,
-    lastRunChecksFailed: false,
-    lastRun: null,
-    totalExperiments: 0,
-    consecutiveFailures: 0,
-    confidence: null,
-    plateau: false,
-    failureThreshold: options.consecutiveFailures ?? 3,
-  }
-  for (const e of entries) {
-    if (e.type === 'config') {
-      state.config = e
-      state.segment = e.segment
-      state.runs = []
-      state.baseline = null
-      state.best = null
-    } else if (e.type === 'run') {
-      const run: LedgerRun = {
-        ...e,
-        segment: state.segment,
-        config: state.config,
-      }
-      state.runs.push(run)
-      state.totalExperiments += 1
-      if (state.baseline == null && run.metric != null) state.baseline = run.metric
-      if (run.status === 'keep' && run.metric != null) {
-        const dir = state.config?.direction ?? 'lower'
-        if (state.best == null || isBetter(run.metric, state.best, dir)) state.best = run.metric
-      }
-      if (run.status === 'keep' || run.status === 'noop') state.consecutiveFailures = 0
-      else state.consecutiveFailures += 1
-      state.lastRunChecksFailed = run.checksFailed === true || run.status === 'checks_failed'
-      state.lastRun = run
+  let config: LedgerConfig | null = null
+  let runs: LedgerRun[] = []
+  let totalExperiments = 0
+  for (const entry of readLedger(cwd)) {
+    if (entry.type === 'config') {
+      config = entry
+      runs = []
+    } else if (entry.type === 'run') {
+      runs.push({ ...entry, segment: config?.segment ?? 0, config })
+      if (entry.status !== 'noop') totalExperiments += 1
     }
   }
-  if (state.config && state.runs.length > 0) {
-    state.confidence = confidenceForSegment(state.runs, state.config.direction)
+
+  const lastRun = runs.at(-1) ?? null
+  const state: SessionState = {
+    config,
+    segment: config?.segment ?? 0,
+    runs,
+    ...segmentStats(runs, {
+      direction: config?.direction,
+      window: options.plateauWindow,
+      minImprovement: options.plateauMinImprovement,
+    }),
+    lastRun,
+    lastRunChecksFailed: lastRun?.checksFailed === true || lastRun?.status === 'checks_failed',
+    totalExperiments,
+    confidence: null,
+    failureThreshold: options.consecutiveFailures ?? 3,
   }
   if (options.maxIterations !== undefined) state.maxIterations = options.maxIterations
-  const plateauWindow = options.plateauWindow ?? 5
-  if (state.config && state.runs.length >= plateauWindow) {
-    state.plateau = detectPlateau(state.runs, {
-      window: plateauWindow,
-      minImprovement: options.plateauMinImprovement ?? 0.01,
-      direction: state.config.direction,
-    })
-  }
   return state
 }
 

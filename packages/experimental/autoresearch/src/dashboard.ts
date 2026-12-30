@@ -4,6 +4,7 @@
  */
 
 import { escapeHtml } from './html.ts'
+import { iterationCount } from './experiment.ts'
 import { deltaFor } from './ledger.ts'
 import type { LedgerRun, SessionState } from './types.ts'
 
@@ -97,12 +98,6 @@ ${circles}
 </svg>`
 }
 
-function confidenceColor(level: 'red' | 'yellow' | 'green'): string {
-  if (level === 'green') return 'var(--keep)'
-  if (level === 'yellow') return 'var(--discard)'
-  return 'var(--fail)'
-}
-
 function renderBody(state: SessionState, live: boolean): string {
   const cfg = state.config
   const direction = cfg?.direction ?? 'lower'
@@ -122,8 +117,7 @@ function renderBody(state: SessionState, live: boolean): string {
     .reverse()
 
   const kept = state.runs.filter(r => r.status === 'keep')
-  const failures = state.runs.filter(r => r.status !== 'keep')
-  const conf = state.confidence
+  const failures = state.runs.filter(r => r.status !== 'keep' && r.status !== 'noop')
   const trend = renderTrendSvg(state)
 
   return `<!doctype html>
@@ -193,12 +187,11 @@ function renderBody(state: SessionState, live: boolean): string {
   ${cfg?.isolationMode ? ` · isolation <code>${escapeHtml(cfg.isolationMode)}</code>` : ''}
 </div>
 <div class="cards">
-  <div class="card"><div class="n">${state.runs.length}</div>experiments</div>
+  <div class="card"><div class="n">${iterationCount(state.runs)}</div>experiments</div>
   <div class="card"><div class="n">${kept.length}</div>kept</div>
   <div class="card"><div class="n">${failures.length}</div>reverted</div>
   <div class="card"><div class="n">${fmtMetric(state.baseline)}</div>baseline</div>
   <div class="card"><div class="n">${fmtMetric(state.best)}</div>best</div>
-  ${conf ? `<div class="card"><div class="n" style="color:${confidenceColor(conf.level)}">${escapeHtml(conf.level)}</div>confidence ${conf.confidence.toFixed(2)}</div>` : ''}
 </div>
 ${trend ? `<div class="trend">${trend}</div>` : ''}
 ${rows.length === 0

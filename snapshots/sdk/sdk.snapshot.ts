@@ -171,6 +171,10 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
     },
   },
   'preset-session-resume': { resume: {} },
+  'autoresearch-status': {
+    patches: [fileURLToPath(new URL('../../packages/experimental/autoresearch-bundle/cordis.patch.yml', import.meta.url))],
+    expectedFinalResponse: 'DONE',
+  },
   'team-default-enabled': {
     expectedFinalResponse: 'TEAM_CONFIG_OK',
     patches: [
@@ -507,7 +511,7 @@ async function hydrateReplayFixtures(scenario: CorpusScenario, cwd: string): Pro
   await mkdir(root, { recursive: true })
   return Promise.all((await fixtureFiles(scenario)).map(async (source) => {
     const destination = join(root, basename(source))
-    await writeFile(destination, (await readFile(source, 'utf8')).replaceAll('{{cwd}}', cwd))
+    await writeFile(destination, (await readFile(source, 'utf8')).replaceAll('{{cwd}}', () => JSON.stringify(cwd).slice(1, -1)))
     return destination
   }))
 }

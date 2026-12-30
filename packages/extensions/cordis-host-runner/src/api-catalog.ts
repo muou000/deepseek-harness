@@ -622,9 +622,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'worktree snapshot, or `null` when not inside a Git repository.',
       },
       {
-        signature: 'async ensureWorktree( agent: Agent, options: { name?: string | undefined; from?: string | undefined; hint?: string | undefined; signal?: AbortSignal | undefined } = {}, ): Promise<WorktreeSessionResult>',
+        signature: 'async ensureWorktree( agent: Agent, options: { name?: string | undefined from?: string | undefined benchmarkFiles?: readonly string[] | undefined hint?: string | undefined signal?: AbortSignal | undefined } = {}, ): Promise<WorktreeSessionResult>',
         description: 'Ensure `agent` works inside an isolated linked Git worktree, delegating to `ctx.worktrees` when mounted and falling back to native `git worktree` otherwise. Synchronizes missing `.auto/` scaffolding from the source checkout into the worktree.',
-        parameters: [{ name: 'agent', description: 'live Agent owning the Session.' }, { name: 'options', description: 'optional worktree name, base revision, goal hint, and abort signal.' }],
+        parameters: [{ name: 'agent', description: 'live Agent owning the Session.' }, { name: 'options', description: 'optional worktree name, base revision, benchmark inputs to copy, and abort signal.' }],
         returns: 'resulting linked worktree metadata and synced `.auto/` file paths.',
       },
       {
@@ -664,13 +664,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'isOff(projectCwd: string): boolean',
-        description: 'Check whether auto-resume hints and loop continuation are paused for `projectCwd`.',
+        description: 'Check whether optional turn continuation is paused for `projectCwd`.',
         parameters: [{ name: 'projectCwd', description: 'project root holding `.auto/config.json`.' }],
         returns: 'whether `autoresearchOff === true`.',
       },
       {
         signature: 'setOff(projectCwd: string, off: boolean): void',
-        description: 'Pause or resume auto-resume hints and loop continuation for `projectCwd`.',
+        description: 'Pause or allow optional turn continuation without starting a new turn.',
         parameters: [{ name: 'projectCwd', description: 'project root holding `.auto/config.json`.' }, { name: 'off', description: '`true` to pause, `false` to resume.' }],
       },
       {
@@ -694,20 +694,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'initExperiment(projectCwd: string, input: InitExperimentInput): Record<string, unknown>',
         description: 'Start or advance an experiment segment in `.auto/log.jsonl`.',
-        parameters: [{ name: 'projectCwd', description: 'project root directory.' }, { name: 'input', description: 'segment configuration fields.' }],
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }, { name: 'input', description: 'metric, optional inclusive target, evaluator, isolation mode and fixed auxiliary inputs.' }],
         returns: 'initialization receipt with segment number and branch note.',
       },
       {
         signature: 'async runExperiment(projectCwd: string, input: RunExperimentInput): Promise<Record<string, unknown>>',
         description: 'Execute the benchmark via the active evaluator with drift detection, benchmark lock enforcement, correctness checks, and `before.*` hook execution.',
-        parameters: [{ name: 'projectCwd', description: 'project root directory.' }, { name: 'input', description: 'command, repeat count, timeout override, and cancellation signal.' }],
+        parameters: [{ name: 'projectCwd', description: 'project root directory.' }, { name: 'input', description: 'session identity, optional evaluator command, repeat count, timeout and cancellation signal.' }],
         returns: 'aggregated benchmark metrics, checks result, output tail, and advisory notes.',
       },
       {
         signature: 'async logExperiment(projectCwd: string, input: LogExperimentInput): Promise<Record<string, unknown>>',
         description: 'Audit and record an experiment result, committing on `keep` or rolling back on non-`keep` / non-`noop`, then running `.auto/hooks/after.*`.',
         parameters: [{ name: 'projectCwd', description: 'project root directory.' }, { name: 'input', description: 'run status, metrics, description, ASI, constraints, and optional RSI lineage fields.' }],
-        returns: 'recorded run summary with confidence, plateau, doom-loop, and next-action hint.',
+        returns: 'Recorded decision, retained metrics and the next action or stop reason.',
       },
       {
         signature: 'async exportDashboard(projectCwd: string): Promise<{ ok: true; file: string; url: string; experiments: number; message: string }>',
@@ -717,7 +717,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'clearExperiments(projectCwd: string): { ok: true; message: string }',
-        description: 'Delete `.auto/log.jsonl` and reset pending checks state, keeping frozen scripts and charter.',
+        description: 'Delete `.auto/log.jsonl` and forget pending measurements, keeping scripts and charter.',
         parameters: [{ name: 'projectCwd', description: 'project root directory.' }],
         returns: 'reset confirmation message.',
       },
@@ -9598,7 +9598,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'EvaluatorRequest',
-    declaration: 'export interface EvaluatorRequest {\n    readonly workCwd: string;\n    readonly projectCwd: string;\n    readonly command: string;\n    readonly metricName: string | undefined;\n    readonly timeoutMs: number;\n    readonly checksTimeoutMs: number;\n    readonly repeat: number;\n    readonly signal?: AbortSignal | undefined;\n}',
+    declaration: 'export interface EvaluatorRequest {\n    readonly workCwd: string;\n    readonly projectCwd: string;\n    readonly command: string;\n    readonly measurePath?: string | undefined;\n    readonly metricName: string | undefined;\n    readonly timeoutMs: number;\n    readonly checksTimeoutMs: number;\n    readonly repeat: number;\n    readonly signal?: AbortSignal | undefined;\n}',
   },
   {
     name: 'EvaluatorResult',
@@ -10910,7 +10910,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'InitExperimentInput',
-    declaration: 'export interface InitExperimentInput {\n    name?: string | undefined;\n    metricName: string;\n    metricUnit?: string | undefined;\n    direction?: Direction | undefined;\n    isolationMode?: IsolationMode | undefined;\n    evaluator?: string | undefined;\n    worktreeName?: string | undefined;\n    worktreeFrom?: string | undefined;\n    signal?: AbortSignal | undefined;\n}',
+    declaration: 'export interface InitExperimentInput {\n    name?: string | undefined;\n    metricName: string;\n    target?: number | undefined;\n    benchmarkFiles?: string[] | undefined;\n    metricUnit?: string | undefined;\n    direction?: Direction | undefined;\n    isolationMode?: IsolationMode | undefined;\n    evaluator?: string | undefined;\n    worktreeName?: string | undefined;\n    worktreeFrom?: string | undefined;\n    signal?: AbortSignal | undefined;\n}',
   },
   {
     name: 'InspectOptions',
@@ -11110,11 +11110,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LedgerConfig',
-    declaration: 'export interface LedgerConfig {\n    type: \'config\';\n    segment: number;\n    name: string;\n    metricName: string;\n    metricUnit?: string;\n    direction: Direction;\n    createdAt?: string;\n    isolationMode?: IsolationMode;\n    evaluator?: string;\n}',
+    declaration: 'export interface LedgerConfig {\n    type: \'config\';\n    segment: number;\n    name: string;\n    metricName: string;\n    metricUnit?: string;\n    direction: Direction;\n    target?: number;\n    baseCommit?: string;\n    baseBranch?: string;\n    benchmark?: Record<string, string>;\n    createdAt?: string;\n    isolationMode?: IsolationMode;\n    evaluator?: string;\n}',
   },
   {
     name: 'LedgerRun',
-    declaration: 'export interface LedgerRun {\n    type: \'run\';\n    run: number;\n    segment?: number;\n    status: RunStatus;\n    metric: number | null;\n    metrics?: Record<string, number>;\n    description?: string;\n    commit?: string | null;\n    checksFailed?: boolean;\n    failedGuard?: boolean;\n    confidence?: ConfidenceSnapshot | null;\n    asi?: Asi | null;\n    timestamp?: string;\n    parentRunId?: number | null;\n    worktree?: string | null;\n    branch?: string | null;\n    agentSessionId?: string | null;\n    evaluator?: string | null;\n    config?: LedgerConfig | null;\n}',
+    declaration: 'export interface LedgerRun {\n    type: \'run\';\n    run: number;\n    segment?: number;\n    status: RunStatus;\n    finished?: boolean;\n    measurementId?: string;\n    measuredCommit?: string;\n    metric: number | null;\n    metrics?: Record<string, number>;\n    description?: string;\n    commit?: string | null;\n    checksFailed?: boolean;\n    failedGuard?: boolean;\n    confidence?: ConfidenceSnapshot | null;\n    asi?: Asi | null;\n    timestamp?: string;\n    parentRunId?: number | null;\n    worktree?: string | null;\n    branch?: string | null;\n    agentSessionId?: string | null;\n    evaluator?: string | null;\n    config?: LedgerConfig | null;\n}',
   },
   {
     name: 'ListBundlesOptions',
@@ -11230,7 +11230,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LogExperimentInput',
-    declaration: 'export interface LogExperimentInput {\n    status: RunStatus;\n    description: string;\n    metric?: number | null | undefined;\n    metrics?: Record<string, number> | undefined;\n    asi?: Asi | undefined;\n    constraints?: MetricConstraint[] | undefined;\n    commit?: string | null | undefined;\n    parentRunId?: number | null | undefined;\n    worktree?: string | null | undefined;\n    branch?: string | null | undefined;\n    agentSessionId?: string | null | undefined;\n    evaluator?: string | null | undefined;\n}',
+    declaration: 'export interface LogExperimentInput {\n    status: RunStatus;\n    description: string;\n    finish?: boolean | undefined;\n    measurementId?: string | undefined;\n    metric?: number | null | undefined;\n    metrics?: Record<string, number> | undefined;\n    asi?: Asi | undefined;\n    constraints?: MetricConstraint[] | undefined;\n    commit?: string | null | undefined;\n    parentRunId?: number | null | undefined;\n    worktree?: string | null | undefined;\n    branch?: string | null | undefined;\n    agentSessionId?: string | null | undefined;\n    evaluator?: string | null | undefined;\n}',
   },
   {
     name: 'LogExporterOptions',
@@ -12550,7 +12550,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RunExperimentInput',
-    declaration: 'export interface RunExperimentInput {\n    command: string;\n    timeoutSeconds?: number | undefined;\n    repeat?: number | undefined;\n    signal?: AbortSignal | undefined;\n}',
+    declaration: 'export interface RunExperimentInput {\n    command?: string | undefined;\n    agentSessionId?: string | undefined;\n    timeoutSeconds?: number | undefined;\n    repeat?: number | undefined;\n    signal?: AbortSignal | undefined;\n}',
   },
   {
     name: 'RunnerFailureRule',

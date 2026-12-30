@@ -3,32 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/autoresearch/README.md
 /:
-  en: 73fe48ab2a4285c2
-  zh: c7964c63426f38c6
+  en: 2d753d391398d79b
+  zh: 8b280080c1b51dac
 /muou000-dsh-autoresearch:
   en: 67afa38cee25def1
   zh: 22e4a644ae656254
 /muou000-dsh-autoresearch/summary:
-  en: 60ea4c2fc85fc3bd
-  zh: 84b1bf6e71d9ad74
+  en: 5d8d0dc23cd1c0c9
+  zh: 9de9486f9c7f2c2c
 /muou000-dsh-autoresearch/table-of-contents:
-  en: 4b6080ff6bfb4fd1
-  zh: f83d41d9adfb0a04
+  en: dcb583a860af8206
+  zh: 15c9c91e04b262a6
 /muou000-dsh-autoresearch/use-this-package:
-  en: 9950aec1a2be9744
-  zh: cc460145800d7c2a
-/muou000-dsh-autoresearch/use-this-package/native-tools:
-  en: fcbbf01ab4b91480
-  zh: ca325e9a0c1eb87e
+  en: 2806720af3221330
+  zh: 14e04f313c484f5f
+/muou000-dsh-autoresearch/use-this-package/measure-a-baseline:
+  en: 63e3097d58cb799c
+  zh: cd14e4be6a18770f
+/muou000-dsh-autoresearch/use-this-package/evaluate-a-change:
+  en: 63b18cfbb10ee916
+  zh: 0949ee255e33073b
 /muou000-dsh-autoresearch/use-this-package/slash-command:
-  en: ec1149f24b381a64
-  zh: b814ba4e413ec16c
+  en: 0dfcf3fe4a27fd6a
+  zh: 389aebb7fd571608
 /muou000-dsh-autoresearch/configuration:
-  en: affd3524feeffc47
-  zh: 8650d9db4125e14b
-/muou000-dsh-autoresearch/rsi-extension-seams:
-  en: 4874ea09930a70fa
-  zh: 9f1446886f82c56a
+  en: 494e205a697fff9e
+  zh: 04945497228e0381
+/muou000-dsh-autoresearch/understand-the-implementation:
+  en: 364106215a4b7c02
+  zh: e6350b924ac9ae1e
+/muou000-dsh-autoresearch/further-exploration:
+  en: d534c45ac7c691b7
+  zh: bd408aa1f7bcbec9
 /muou000-dsh-autoresearch/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -36,29 +42,29 @@
   en: b9bf4887a5377d52
   zh: d677a47eee24f2d9
 /muou000-dsh-autoresearch/model-experience/experiment-tools/what-the-model-sees:
-  en: c97fcf2a51f30a7d
-  zh: 2abf81b6084b376b
+  en: 86931d024e2e4992
+  zh: 323c612588794cb9
 /muou000-dsh-autoresearch/model-experience/experiment-tools/token-effect:
   en: 7913c7c9304b85a6
   zh: ce0d62fac3282029
 /muou000-dsh-autoresearch/model-experience/experiment-tools/kv-cache-effect:
   en: 6b3d6feba34c26c6
   zh: 5041a330348cdd0c
-/muou000-dsh-autoresearch/model-experience/ledger-summaries-and-continuation:
-  en: 7dc27014b3047819
-  zh: d02b0c65e0ad85b9
-/muou000-dsh-autoresearch/model-experience/ledger-summaries-and-continuation/what-the-model-sees:
-  en: 617e6cdabd3227d0
-  zh: d37a44f26b071d18
-/muou000-dsh-autoresearch/model-experience/ledger-summaries-and-continuation/token-effect:
-  en: a3ebd9a48811cf98
-  zh: f41ff1c388b4a2de
-/muou000-dsh-autoresearch/model-experience/ledger-summaries-and-continuation/kv-cache-effect:
-  en: 6320d5b19807ff31
-  zh: c2b9a94eda3de191
+/muou000-dsh-autoresearch/model-experience/commands-and-continuation:
+  en: c8dd8be2686469e1
+  zh: 0d095f2ed6a60c4a
+/muou000-dsh-autoresearch/model-experience/commands-and-continuation/what-the-model-sees:
+  en: 37a0197920809083
+  zh: ccdcdc15a0018812
+/muou000-dsh-autoresearch/model-experience/commands-and-continuation/token-effect:
+  en: 9e85e4f6460b3a55
+  zh: 407cb7cd813a7bdc
+/muou000-dsh-autoresearch/model-experience/commands-and-continuation/kv-cache-effect:
+  en: 46a9f5eb34efdc67
+  zh: ce9f09b3b09245cc
 /muou000-dsh-autoresearch/known-limitations-and-deferred-work:
-  en: 932dea3d99f1254f
-  zh: 7f9d5d71fc055413
+  en: 4b9db11759a0cb7b
+  zh: ecbc03a31e6e02be
 /muou000-dsh-autoresearch/known-limitations-and-deferred-work/dev-note:
   en: 279d01435256cd2a
   zh: 83780964e5de2f54

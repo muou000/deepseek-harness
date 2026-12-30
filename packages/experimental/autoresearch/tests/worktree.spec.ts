@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -80,8 +80,8 @@ describe('worktree helpers', () => {
     expect(() => validateWorktreeName('bad name')).toThrow(AutoresearchError)
     expect(() => validateWorktreeName('bad..name')).toThrow(AutoresearchError)
 
-    const name = generateWorktreeName('autoresearch-', 'Speed Up JSON Parse!')
-    expect(name).toMatch(/^autoresearch-speed-up-json-parse-[0-9a-f]{4}$/)
+    const name = generateWorktreeName('autoresearch-', 'Optimize /home/user/private-project')
+    expect(name).toMatch(/^autoresearch-[0-9a-f]{8}$/)
     expect(name.includes('/')).toBe(false)
 
     const fallback = generateWorktreeName('autoresearch-', '优化性能')
@@ -90,6 +90,7 @@ describe('worktree helpers', () => {
 
   it('creates native worktrees with pool .gitignore and rejects duplicate branch/path or unborn HEAD', () => {
     const unborn = initRepo(false)
+    expect(inspectWorktree(unborn)?.commit).toBe('')
     let unbornErr: unknown
     try {
       createNativeWorktree(unborn, { poolDir: '.agents/worktrees', name: 'first' })
@@ -137,6 +138,57 @@ describe('worktree helpers', () => {
     expect((pathErr as AutoresearchError).code).toBe('AUTORESEARCH_WORKTREE_FAILED')
   }, 15_000)
 
+  it('copies only declared benchmark inputs, retaining existing target files', () => {
+    const source = mkdtempSync(join(tmpdir(), 'dsh-ar-inputs-'))
+    dirs.push(source)
+    const target = join(source, 'target')
+    mkdirSync(join(source, '.auto/data'), { recursive: true })
+    mkdirSync(join(target, '.auto'), { recursive: true })
+    writeFileSync(join(source, '.auto/data/test.bin'), Buffer.from([0, 0xff]))
+    writeFileSync(join(source, '.auto/data/other.bin'), 'untouched')
+    writeFileSync(join(source, '.auto/keep.txt'), 'source')
+    writeFileSync(join(target, '.auto/keep.txt'), 'target')
+    const inputs = ['.auto\\data\\test.bin', '.auto/keep.txt']
+    expect(syncAutoScaffold(source, target, inputs)).toEqual(['.auto/data/test.bin'])
+    expect(syncAutoScaffold(source, target, inputs)).toEqual([])
+    expect(readFileSync(join(target, '.auto/data/test.bin'))).toEqual(Buffer.from([0, 0xff]))
+    expect(readFileSync(join(target, '.auto/keep.txt'), 'utf8')).toBe('target')
+    expect(existsSync(join(target, '.auto/data/other.bin'))).toBe(false)
+  })
+
+  it('rejects absolute, traversing and session-state inputs before copying files', () => {
+    const source = mkdtempSync(join(tmpdir(), 'dsh-ar-inputs-'))
+    dirs.push(source)
+    mkdirSync(join(source, '.auto'))
+    writeFileSync(join(source, '.auto/data.txt'), 'source')
+    const target = join(source, 'target')
+    for (const file of [
+      'outside', '.auto/../outside', '.auto/data/../file', '.auto\\..\\outside', '/.auto/file', 'C:\\.auto\\file',
+      '.auto/config.json', '.auto/LOG.jsonl', '.auto/', '.auto/x:stream', join(source, '.auto/data.txt'),
+    ]) {
+      expect(() => syncAutoScaffold(source, target, ['.auto/data.txt', file])).toThrow(AutoresearchError)
+    }
+    expect(existsSync(target)).toBe(false)
+  })
+
+  it('rejects links in the source or target path of a declared input', () => {
+    const source = mkdtempSync(join(tmpdir(), 'dsh-ar-links-'))
+    dirs.push(source)
+    const external = join(source, 'outside')
+    const target = join(source, 'target')
+    mkdirSync(external)
+    mkdirSync(join(source, '.auto/real'), { recursive: true })
+    mkdirSync(join(target, '.auto'), { recursive: true })
+    writeFileSync(join(source, '.auto/real/input'), 'source')
+    writeFileSync(join(external, 'data'), 'external')
+    symlinkSync(external, join(source, '.auto/link'), 'junction')
+    symlinkSync(external, join(target, '.auto/real'), 'junction')
+    expect(() => syncAutoScaffold(source, target, ['.auto/link/data'])).toThrow(AutoresearchError)
+    expect(() => syncAutoScaffold(source, target, ['.auto/real/input'])).toThrow(AutoresearchError)
+    expect(existsSync(join(target, '.auto/link/data'))).toBe(false)
+    expect(existsSync(join(external, 'input'))).toBe(false)
+  })
+
   it('syncs .auto/ scaffolding without copying log.jsonl or non-portable config keys and never overwrites', () => {
     const repo = initRepo()
     mkdirSync(join(repo, '.auto', 'hooks'), { recursive: true })
@@ -152,10 +204,8 @@ describe('worktree helpers', () => {
         maxIterations: 12,
         consecutiveFailures: 4,
         isolationMode: 'worktree',
-        auditBypass: true,
         workingDir: '/should/not/copy',
         autoresearchOff: true,
-        pendingChecksFailed: true,
         benchmarkHashes: { measure: 'abc', checks: 'def' },
       }),
       'utf8',
@@ -178,7 +228,6 @@ describe('worktree helpers', () => {
     expect(JSON.parse(readFileSync(join(wt.path, '.auto', 'config.json'), 'utf8'))).toEqual({
       maxIterations: 12,
       consecutiveFailures: 4,
-      auditBypass: true,
       isolationMode: 'worktree',
     })
   })

@@ -1,0 +1,238 @@
+{
+  "initial": [
+    {
+      "name": "clear_experiments",
+      "description": "Delete `.auto/log.jsonl` and reset experiment history while keeping `.auto/measure.*`, `.auto/checks.*`, and `.auto/prompt.md`.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "export_dashboard",
+      "description": "Render `.auto/log.jsonl` into a self-contained static HTML dashboard (`autoresearch-dashboard.html`) and start a loopback live SSE dashboard server for this workspace.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "finalize_experiments",
+      "description": "Split kept experiment commits on the current feature branch into clean, non-overlapping topic branches (`autoresearch/<goal>/NN-<slug>`). Supply either `groups_json_path` or inline `base`, `goal`, and `groups`.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "groups_json_path": {
+            "type": "string",
+            "description": "path to a groups.json file relative to the project directory or absolute"
+          },
+          "base": {
+            "type": "string",
+            "description": "trunk branch name (default main)"
+          },
+          "goal": {
+            "type": "string",
+            "description": "short goal slug for branch names (default experiment)"
+          },
+          "groups": {
+            "type": "array",
+            "description": "ordered non-overlapping commit groups",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "last_commit": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title",
+                "last_commit",
+                "slug"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "init_experiment",
+      "description": "Start a segment from a clean checkout after creating .auto/measure.* and optional checks.*. Log an unchanged baseline first.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "session name"
+          },
+          "metric_name": {
+            "type": "string",
+            "description": "primary metric name, e.g. time_ms"
+          },
+          "metric_unit": {
+            "type": "string",
+            "description": "optional unit: ms, s, kb, mb, ..."
+          },
+          "target": {
+            "type": "number",
+            "description": "stop when a retained value reaches this inclusive threshold"
+          },
+          "benchmark_files": {
+            "type": "array",
+            "description": "additional inputs to freeze, e.g. .auto/data.json",
+            "items": {
+              "type": "string"
+            }
+          },
+          "direction": {
+            "type": "string",
+            "description": "lower is better (default) or higher is better",
+            "enum": [
+              "lower",
+              "higher"
+            ]
+          },
+          "isolation_mode": {
+            "type": "string",
+            "description": "workspace isolation mode (default worktree)",
+            "enum": [
+              "in-place",
+              "worktree"
+            ]
+          },
+          "worktree_name": {
+            "type": "string",
+            "description": "optional branch and directory name when entering or creating a worktree"
+          },
+          "worktree_from": {
+            "type": "string",
+            "description": "optional base revision (commit, branch, or tag) when creating a new worktree"
+          },
+          "evaluator": {
+            "type": "string",
+            "description": "optional registered evaluator id (default shell-script)"
+          }
+        },
+        "required": [
+          "metric_name"
+        ]
+      }
+    },
+    {
+      "name": "log_experiment",
+      "description": "Record the latest measurement. keep commits the measured changes; discard, crash and checks_failed revert them. Use noop for an unchanged baseline or verification. Stop on stop_reason.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "discard",
+              "crash",
+              "checks_failed",
+              "noop"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "description": "one-line summary of the hypothesis and change"
+          },
+          "measurement_id": {
+            "type": "string",
+            "description": "defaults to the latest measurement in this session and checkout"
+          },
+          "finish": {
+            "type": "boolean",
+            "description": "close this segment after recording the decision"
+          },
+          "metric": {
+            "type": "number",
+            "description": "optional assertion; must equal the measured value"
+          },
+          "metrics": {
+            "type": "object",
+            "description": "optional assertions about measured secondary values",
+            "additionalProperties": true
+          },
+          "constraints": {
+            "type": "array",
+            "description": "optional hard upper bounds on secondary metrics when keeping, e.g. [{name: \"memory_mb\", maxPct: 105}]",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "maxPct": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "maxPct"
+              ]
+            }
+          },
+          "asi": {
+            "type": "object",
+            "description": "Actionable Side Information that survives rollback: {hypothesis, next_action_hint, rollback, revisits_run}",
+            "additionalProperties": true
+          },
+          "commit": {
+            "type": "string",
+            "description": "optional commit hash; ignored on keep (real hash is filled in)"
+          },
+          "parent_run_id": {
+            "type": "integer",
+            "description": "optional parent run id for DAG / branching trials"
+          },
+          "worktree": {
+            "type": "string",
+            "description": "optional worktree path for isolated trials"
+          },
+          "branch": {
+            "type": "string",
+            "description": "optional Git branch name for isolated trials"
+          }
+        },
+        "required": [
+          "status",
+          "description"
+        ]
+      }
+    },
+    {
+      "name": "run_experiment",
+      "description": "Measure the current candidate using the frozen script. Stops on the first failure; runs checks once after successful repeats. Returns the outcome, median and measurement_id.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "custom evaluator command; omit for the frozen script"
+          },
+          "timeout_seconds": {
+            "type": "number",
+            "description": "override timeout in seconds"
+          },
+          "repeat": {
+            "type": "number",
+            "description": "run the benchmark N times and return the median metric (1-10, default 1)"
+          }
+        }
+      }
+    }
+  ],
+  "changes": []
+}

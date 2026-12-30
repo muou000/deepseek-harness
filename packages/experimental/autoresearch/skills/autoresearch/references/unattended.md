@@ -1,19 +1,11 @@
-# Unattended runs in DeepSeek Harness
+# Continuation and Goal
 
-DeepSeek Harness supports two layers of bounded autonomous continuation:
+Use the normal DSH tool loop for successive trials. Read the latest tool result; do not expect a ledger summary on every step.
 
-1. **In-turn / same-session continuation**: the plugin's `agent/turn-stopping` hook automatically steers the next iteration while the segment has not reached `maxIterations`, `consecutiveFailures`, or `plateau`, bounded by `maxAutoContinuations` (default `20`). User turns reset the counter; `/autoresearch off` pauses continuation immediately.
-2. **Cross-turn scheduled wakeups**: when the user explicitly requests scheduled/overnight runs ("run overnight", "无人值守跑"), create a bounded recurring schedule using DSH's `schedule_create` tool (never unprompted).
+For a long task, use DSH Goal when available and authorized. Keep the user’s objective distinct from the numeric `target` for one experiment segment. A segment that stops at a limit has not necessarily achieved the goal. Report any shortfall; do not restart the segment to consume another budget.
 
-## Wake prompt template (self-contained)
+`autoContinue` defaults to `false`. When explicitly enabled, the plugin can send a short continuation prompt after progress in the current turn, subject to `maxAutoContinuations` and the segment’s stop conditions. `/autoresearch off` pauses plugin continuation; `/autoresearch on` permits it again. Neither wakes the session or changes Goal state.
 
-```text
-[autoresearch wake] Automated continuation turn:
-1. If `.auto/log.jsonl` exists and `.auto/config.json` does not set "autoresearchOff": true, continue the autoresearch loop using `.auto/prompt.md` and the injected ledger memory.
-2. If the session is inactive, paused, or finished, respond "idle-wake: no active experiment loop" and stop.
-3. Do not clear or finalize the session without a user turn.
-```
+When the user explicitly asks to resume, check the worktree, scope, and current segment before editing. A stopped segment stays stopped. Start a new comparison only for an authorized objective.
 
-## Cleanup
-
-In a user turn (when pausing with `/autoresearch off`, clearing with `/autoresearch clear`, or finalizing), use `schedule_list` and `schedule_edit` to pause or remove any remaining `[autoresearch wake]` tasks.
+Create or change a schedule only if the user explicitly requests that schedule. Do not use recurring wakeups to drive an ordinary experiment.

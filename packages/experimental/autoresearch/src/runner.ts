@@ -141,12 +141,14 @@ export function truncateTail(
   maxLines: number = LLM_MAX_LINES,
   maxBytes: number = LLM_MAX_BYTES,
 ): string {
-  const lines = formatOutput(text).split('\n')
-  let out = lines.slice(-maxLines).join('\n')
-  if (Buffer.byteLength(out, 'utf8') > maxBytes) {
-    out = Buffer.from(out, 'utf8').subarray(0, maxBytes).toString('utf8')
-  }
-  return out
+  if (maxLines <= 0 || maxBytes <= 0) return ''
+  const out = formatOutput(text).split('\n').slice(-maxLines).join('\n')
+  if (Buffer.byteLength(out, 'utf8') <= maxBytes) return out
+  const bytes = Buffer.from(out, 'utf8')
+  let start = bytes.length - maxBytes
+  // Skip continuation bytes if the cut lands inside a UTF-8 character.
+  while (start < bytes.length && (bytes.readUInt8(start) & 0xc0) === 0x80) start++
+  return bytes.toString('utf8', start)
 }
 
 function killProcessTree(pid: number | undefined, force: boolean): void {
@@ -323,24 +325,32 @@ export function runScript(
 }
 
 /**
- * Create the default shell/script benchmark evaluator provider.
- * Runs the command `repeat` times, computes per-metric medians, and executes
- * `.auto/checks.*` once after a passing benchmark.
+ * Run the resolved measure script when provided, otherwise the command.
+ * A failed or timed-out run or a missing requested metric stops the group
+ * without medians or checks. The last attempt supplies the output and exit
+ * status. `duration_ms` sums all attempts and excludes the single optional
+ * checks run. Cancellation rejects with the signal reason.
  * @returns default {@link AutoresearchEvaluator}.
  */
 export function createShellScriptEvaluator(): AutoresearchEvaluator {
   return {
     id: 'shell-script',
     async evaluate(request: EvaluatorRequest): Promise<EvaluatorResult> {
+      const { workCwd, measurePath, timeoutMs, signal } = request
       const repeat = Math.min(Math.max(request.repeat || 1, 1), 10)
       const runs: EvaluatorRunRecord[] = []
-      let last: CommandOutcome | null = null
+      let last: CommandOutcome
+      let passed: boolean
 
-      for (let i = 0; i < repeat; i++) {
-        last = await runCommand(request.workCwd, request.command, request.timeoutMs, request.signal)
+      signal?.throwIfAborted()
+      do {
+        last = measurePath
+          ? await runScript(workCwd, measurePath, timeoutMs, signal)
+          : await runCommand(workCwd, request.command, timeoutMs, signal)
+        signal?.throwIfAborted()
         const { metrics, primary } = parseMetricLines(last.output, request.metricName)
         runs.push({
-          run: i + 1,
+          run: runs.length + 1,
           exit_code: last.exitCode,
           signal: last.signal,
           duration_ms: last.durationMs,
@@ -348,64 +358,45 @@ export function createShellScriptEvaluator(): AutoresearchEvaluator {
           metrics,
           metric: primary ?? null,
         })
-      }
-
-      if (last === null) {
-        return {
-          runs,
-          exit_code: null,
-          signal: null,
-          duration_ms: 0,
-          timed_out: false,
-          metrics: {},
-          metric: null,
-          checks: { ran: false },
-          output_tail: '',
-          log_file: null,
-        }
-      }
+        passed = last.exitCode === 0 && !last.timedOut && (request.metricName === undefined || primary !== undefined)
+      } while (passed && runs.length < repeat)
 
       let checks: EvaluatorChecksOutcome = { ran: false }
-      const checksScript = findChecksScript(request.workCwd)
-      if (checksScript !== null && last.exitCode === 0) {
-        const res = await runScript(request.workCwd, checksScript.path, request.checksTimeoutMs, request.signal)
+      const checksScript = passed ? findChecksScript(workCwd) : null
+      if (checksScript !== null) {
+        const res = await runScript(workCwd, checksScript.path, request.checksTimeoutMs, signal)
+        signal?.throwIfAborted()
+        let output = res.outputTail
+        if (res.timedOut) output += `\n[checks timed out after ${request.checksTimeoutMs}ms]`
         checks = {
           ran: true,
-          failed: res.exitCode !== 0,
+          failed: res.timedOut || res.exitCode !== 0,
           exit_code: res.exitCode,
           duration_ms: res.durationMs,
-          output_tail: truncateTail(res.outputTail, 80, LLM_MAX_BYTES),
+          output_tail: truncateTail(output, 80, LLM_MAX_BYTES),
         }
       }
 
-      const values = runs
-        .map(r => r.metric)
-        .filter((v): v is number => v != null && Number.isFinite(v))
-      const medianMetric = repeat > 1 && values.length > 0
-        ? median(values)
-        : (runs[0]?.metric ?? null)
-
-      const metricNames = new Set<string>()
-      for (const r of runs) {
-        for (const key of Object.keys(r.metrics)) metricNames.add(key)
-      }
-      const aggMetrics: Record<string, number> = {}
-      for (const name of metricNames) {
-        const samples = runs
-          .map(r => r.metrics[name])
-          .filter((v): v is number => v != null && Number.isFinite(v))
-        const med = samples.length > 0 ? median(samples) : null
-        if (med != null) aggMetrics[name] = med
+      const metrics: Record<string, number> = {}
+      let metric: number | null = null
+      if (passed) {
+        const names = new Set(runs.flatMap(r => Object.keys(r.metrics)))
+        for (const name of names) {
+          const samples = runs.map(r => r.metrics[name]).filter(v => typeof v === 'number')
+          const value = median(samples)
+          if (value !== null) metrics[name] = value
+          if (name === request.metricName) metric = value
+        }
       }
 
       return {
         runs,
         exit_code: last.exitCode,
         signal: last.signal,
-        duration_ms: last.durationMs,
+        duration_ms: runs.reduce((sum, r) => sum + r.duration_ms, 0),
         timed_out: last.timedOut,
-        metrics: aggMetrics,
-        metric: medianMetric,
+        metrics,
+        metric,
         checks,
         output_tail: truncateTail(last.outputTail),
         log_file: last.logFile,
