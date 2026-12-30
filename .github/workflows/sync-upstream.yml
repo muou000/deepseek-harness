@@ -2,8 +2,7 @@ name: Sync Upstream
 
 on:
   schedule:
-    # Daily at 00:17 UTC (08:17 Asia/Shanghai), off the top-of-hour cron spike.
-    - cron: '17 0 * * *'
+    - cron: '17 */4 * * *'
   workflow_dispatch:
 
 permissions:
