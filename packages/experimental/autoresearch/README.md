@@ -27,6 +27,8 @@ English | [中文](README.zh.md)
 
 Mount `@muou000/dsh-autoresearch` directly or enable `@muou000/dsh-autoresearch-bundle`.
 
+Import experiment helpers such as `readLedger` and `parseMetricLines` from `@muou000/dsh-autoresearch/api`. Keep plugin registration, `AutoresearchService`, `AutoresearchError`, and type imports at the package root.
+
 ```yaml
 - id: autoresearch
   name: '@muou000/dsh-autoresearch'

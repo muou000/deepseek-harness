@@ -6,106 +6,22 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { registerAutoresearchCommand } from './commands.ts'
 import { registerAutoresearchAgentHooks, registerAutoresearchToolGuards } from './guards.ts'
-import { AutoresearchService, Config, resolveConfig } from './service.ts'
+import { AutoresearchService, Config } from './service.ts'
 import type { InitExperimentInput, LogExperimentInput, ResolvedConfig, RunExperimentInput } from './service.ts'
 import { registerAutoresearchSkills } from './skills.ts'
-import { AUTORESEARCH_TOOL_NAMES, registerAutoresearchTools } from './tools.ts'
+import { registerAutoresearchTools } from './tools.ts'
 
 export const name = 'autoresearch'
 export const inject = ['workingDirectory']
 
-export { Config, resolveConfig, AutoresearchService, AUTORESEARCH_TOOL_NAMES }
+export { Config, AutoresearchService }
 export type { AutoresearchResolvedConfig } from './service.ts'
 export type { InitExperimentInput, LogExperimentInput, ResolvedConfig, RunExperimentInput }
 export { AutoresearchError, type AutoresearchErrorCode } from './error.ts'
-export {
-  AUTO_DIR,
-  BENCHMARK_SCRIPT_NAMES,
-  CHECKS_SCRIPT_NAMES,
-  CONFIG_FILE,
-  DASHBOARD_FILE,
-  HOOK_EXTENSIONS,
-  IDEAS_FILE,
-  LOG_FILE,
-  PROMPT_FILE,
-  autoPaths,
-  findChecksScript,
-  findIterationHook,
-  findMeasureScript,
-  isFrozenBenchmarkPath,
-  resolveWorkCwd,
-  type AutoPaths,
-} from './paths.ts'
-export {
-  METRIC_RE,
-  computeConfidence,
-  detectDoomLoop,
-  detectPlateau,
-  directionLabel,
-  hypothesesSimilar,
-  isBetter,
-  isStopReached,
-  median,
-  normalizeHypothesis,
-  parseMetricLines,
-  unwrapMeasureCommand,
-} from './experiment.ts'
-export {
-  appendLedgerEntry,
-  confidenceForSegment,
-  deltaFor,
-  ensureAutoDir,
-  patchSessionConfig,
-  readLedger,
-  readSessionConfig,
-  rebuildState,
-  writeDashboard,
-  type RebuildStateOptions,
-} from './ledger.ts'
-export { validateLedger, type LedgerRow, type LedgerViolation } from './validate.ts'
-export {
-  commitExperiment,
-  createInPlaceGitIsolation,
-  currentBranch,
-  git,
-  isDirty,
-  isGitRepo,
-  rollbackWorkingTree,
-  shortHash,
-} from './git.ts'
-export {
-  assertInLinkedWorktree,
-  createNativeWorktree,
-  createWorktreeGitIsolation,
-  findPoolWorktree,
-  formatWorktreeRef,
-  generateWorktreeName,
-  inspectWorktree,
-  isLinkedWorktree,
-  listWorktrees,
-  normalizeCanonicalPath,
-  sameCanonicalPath,
-  syncAutoScaffold,
-  validateRelativePoolDirectory,
-  validateWorktreeName,
-  type GitWorktreeEntry,
-} from './worktree.ts'
-export { finalizeExperiments, finalizeFromFile } from './finalize.ts'
-export {
-  checkBenchmarkDrift,
-  createShellScriptEvaluator,
-  currentBenchmarkHashes,
-  resolveBashExecutable,
-  runAfterHook,
-  runBeforeHook,
-  runCommand,
-  runScript,
-  scriptInvocation,
-  truncateTail,
-} from './runner.ts'
-export { escapeHtml } from './html.ts'
-export { renderDashboard, renderLiveDashboard } from './dashboard.ts'
-export { DashboardServerManager } from './dashboard-server.ts'
+export type { AutoPaths } from './paths.ts'
+export type { RebuildStateOptions } from './ledger.ts'
+export type { LedgerRow, LedgerViolation } from './validate.ts'
+export type { GitWorktreeEntry } from './worktree.ts'
 export type * from './types.ts'
 
 /**

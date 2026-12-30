@@ -27,6 +27,8 @@ kind: "package-reference"
 
 直接挂载 `@muou000/dsh-autoresearch`，或启用 `@muou000/dsh-autoresearch-bundle`。
 
+从 `@muou000/dsh-autoresearch/api` 导入 `readLedger` 和 `parseMetricLines` 等实验辅助函数。插件注册、`AutoresearchService`、`AutoresearchError` 和类型导入仍使用包根入口。
+
 ```yaml
 - id: autoresearch
   name: '@muou000/dsh-autoresearch'

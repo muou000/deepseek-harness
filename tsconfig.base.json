@@ -30,6 +30,7 @@
     "paths": {
       "@deepseek-ai/dsh-desktop-publisher/*": ["./apps/desktop-publisher/src/*"],
       "@muou000/dsh-autoresearch": ["./packages/experimental/autoresearch/src/index.ts"],
+      "@muou000/dsh-autoresearch/api": ["./packages/experimental/autoresearch/src/api.ts"],
       "@muou000/dsh-autoresearch/types": ["./packages/experimental/autoresearch/src/types.ts"],
       "@muou000/dsh-autoresearch/*": ["./packages/experimental/autoresearch/src/*"],
       "@muou000/dsh-autoresearch-bundle": ["./packages/experimental/autoresearch-bundle/src/index.ts"],
