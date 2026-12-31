@@ -450,6 +450,7 @@ describe('loadProfile', () => {
   it.each([
     '@deepseek-ai/dsh-experimental-schedule-bundle', '@deepseek-ai/dsh-experimental-agent-team-profile',
     '@deepseek-ai/dsh-experimental-ralph-bundle', '@deepseek-ai/dsh-deepseek-chat-import',
+    '@muou000/dsh-autoresearch-bundle',
   ])('removes retired %s and keeps the rest of an application-owned manifest', (retired) => {
     const anchor = stageInstallation({
       '@deepseek-ai/dsh-base': { patch: '[]\n' },
@@ -465,6 +466,15 @@ describe('loadProfile', () => {
       dependencies: { 'custom-bundle': '^1.0.0' },
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'custom-bundle'] } },
     })
+  })
+
+  it('keeps Autoresearch installed as a profile dependency', () => {
+    const name = '@muou000/dsh-autoresearch-bundle'
+    const anchor = stageInstallation({})
+    const dir = dirname(stageInstallation({ [name]: { patch: '[]\n' } }))
+    writeProfileManifest(dir, { dependencies: { [name]: '0.0.0' }, dsh: { profile: { bundles: [name] } } })
+    initProfile(dir, [name])
+    expect(loadProfileDirectory('t', dir, anchor).layers.map(layer => layer.packageName)).toEqual([name])
   })
 
   it.each([true, false])('migrates Computer use once and retains profile permissions (Web=%s)', (web) => {

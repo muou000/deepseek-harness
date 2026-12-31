@@ -645,9 +645,6 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../vendor/schemastery
         version: link:../../vendor/schemastery
-      '@muou000/dsh-autoresearch-bundle':
-        specifier: workspace:*
-        version: link:../../packages/experimental/autoresearch-bundle
       commander:
         specifier: ^15.0.0
         version: 15.0.0

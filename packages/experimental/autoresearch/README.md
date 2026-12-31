@@ -26,7 +26,7 @@ Use Autoresearch when you can measure success and want to try one code change at
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount `@muou000/dsh-autoresearch` directly or enable `@muou000/dsh-autoresearch-bundle`.
+Install the external `@muou000/dsh-autoresearch-bundle` in your profile or mount `@muou000/dsh-autoresearch` directly.
 
 ```yaml
 - id: autoresearch
@@ -83,6 +83,8 @@ The project’s `.auto/config.json` can set `workingDir`, `maxIterations`, and `
 
 <a id="rsi-extension-seams"></a>
 ## Understand the implementation
+
+For desktop development in a trusted checkout with built dependencies, run `node packages/experimental/autoresearch/dev/build.mjs` from the repository root. Disable other Autoresearch copies and install the printed directory with `link:` in Plugins. The `autoresearch-watch` entry checks and builds `src` on startup and on edits. Changes to the output reload the service across the profile. A failed build preserves the running version. See `.artifacts/dsh-autoresearch/dev/status.json` for the latest result. Disable the watcher before switching to untrusted code or running an experiment that must not be interrupted.
 
 <details>
 <summary>Experiment state and extension points — click to expand</summary>

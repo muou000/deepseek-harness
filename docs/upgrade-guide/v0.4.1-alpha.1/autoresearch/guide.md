@@ -9,6 +9,8 @@ English | [中文](guide.zh.md)
 
 ## Change
 
+DSH no longer ships Autoresearch. If you enabled the bundled version, install `@muou000/dsh-autoresearch-bundle` in your profile. Existing external installations need no action.
+
 If you use `@muou000/dsh-autoresearch`, `log_experiment` now requires a result from `run_experiment` in the same session. Supplying numbers alone no longer works. The built-in evaluator runs a fixed benchmark instead of arbitrary commands. Existing `.auto/log.jsonl` records remain readable, but you must initialize a new segment if the old one lacks the benchmark binding.
 
 `autoContinue` now defaults to `false` instead of `true`. The plugin no longer adds a ledger summary to every step. A stopped segment cannot resume.

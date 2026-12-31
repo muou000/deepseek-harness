@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-这个可选插件包通过 `cordis.patch.yml` 挂载 `@muou000/dsh-autoresearch`。它默认关闭，需在配置中通过插件页面或 `--patch` 显式启用。
+此外部插件包通过 `cordis.patch.yml` 挂载 `@muou000/dsh-autoresearch`。在当前配置中安装插件包即可独立更新，无需升级 DSH。
 
 ## 目录
 

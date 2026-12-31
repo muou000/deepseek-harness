@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Optional profile bundle that mounts `@muou000/dsh-autoresearch` (`cordis.patch.yml`). It ships switched off so profiles opt in explicitly via Plugins or `--patch`.
+This external bundle mounts `@muou000/dsh-autoresearch` through `cordis.patch.yml`. Install it in your profile to update it independently of DSH.
 
 ## Table of Contents
 

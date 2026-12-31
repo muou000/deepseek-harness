@@ -719,7 +719,10 @@ function normalizeShippedProfile(name: string, dir: string, manifest: ProfileMan
  */
 function dropRetiredBundles(dir: string, manifest: ProfileManifest): ProfileManifest {
   const bundles = manifest.dsh?.profile?.bundles ?? []
-  const kept = bundles.filter(bundle => !RETIRED_BUNDLES.has(bundle))
+  const kept = bundles.filter((bundle) => {
+    if (bundle === '@muou000/dsh-autoresearch-bundle') return profileDependencyNames(manifest).includes(bundle)
+    return !RETIRED_BUNDLES.has(bundle)
+  })
   if (kept.length === bundles.length) return manifest
   const normalized = withBundles(manifest, kept)
   writeProfileManifest(dir, normalized)

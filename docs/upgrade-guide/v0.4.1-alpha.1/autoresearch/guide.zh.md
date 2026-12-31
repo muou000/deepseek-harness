@@ -9,6 +9,8 @@ description: "Autoresearch 要求实测基线，并按测量结果记账，默�
 
 ## 变更
 
+DSH 不再随附 Autoresearch。若此前启用了内置版，请在当前配置中安装外部插件包 `@muou000/dsh-autoresearch-bundle`。已安装外部版的用户无需重复安装。
+
 使用 `@muou000/dsh-autoresearch` 时，`log_experiment` 现在需要同一会话中 `run_experiment` 的实测结果，不能再只传入手填的数值。内置评估器只运行固定的基准脚本，不再接受任意命令。已有的 `.auto/log.jsonl` 记录仍可读取；如果旧阶段未绑定基准，必须初始化新阶段。
 
 `autoContinue` 的默认值从 `true` 改为 `false`。插件不再每步追加实验记录摘要。已停止的阶段无法恢复。
