@@ -1,7 +1,7 @@
 {
   "name": "@muou000/dsh-autoresearch",
   "description": "Autonomous experiment loop service, tools, guardrails, commands, and skills for DeepSeek Harness",
-  "version": "0.4.1-alpha.1",
+  "version": "0.4.1-alpha.2",
   "publishConfig": {
     "access": "public"
   },

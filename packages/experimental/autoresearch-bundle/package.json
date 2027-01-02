@@ -1,7 +1,7 @@
 {
   "name": "@muou000/dsh-autoresearch-bundle",
   "description": "Autonomous experiment loop (autoresearch) with metric-driven iteration, guardrails, dashboards, and RSI extension seams.",
-  "version": "0.4.1-alpha.1",
+  "version": "0.4.1-alpha.2",
   "icon": "./icon.svg",
   "publishConfig": {
     "access": "public"
