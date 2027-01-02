@@ -84,7 +84,7 @@ kind: "package-reference"
 <a id="rsi-extension-seams"></a>
 ## 了解实现
 
-在可信且已构建依赖的仓库中开发桌面插件时，从仓库根目录运行 `node packages/experimental/autoresearch/dev/build.mjs`。停用其他 Autoresearch 副本，在插件页面用 `link:` 安装命令输出的目录。`autoresearch-watch` 条目在启动时和 `src` 变更时检查并编译源码。产物变化会重载当前配置中所有会话共用的服务。构建失败时保留正在运行的版本。最近一次结果见 `.artifacts/dsh-autoresearch/dev/status.json`。切换到不可信代码或进行不可中断的实验前，请先停用监听器。
+在可信且已构建依赖的仓库中开发桌面插件时，从仓库根目录运行 `node packages/experimental/autoresearch/dev/build.mjs`。停用其他 Autoresearch 副本，在插件页面用 `link:` 安装命令输出的目录。开发构建与 `autoresearch-watch` 使用仓库选定的 TypeScript 编译器检查类型。监听器在启动时及 `src` 变更时重新构建。产物变化会重载当前配置中所有会话共用的服务。构建失败时保留正在运行的版本。最近一次结果见 `.artifacts/dsh-autoresearch/dev/status.json`。切换到不可信代码或进行不可中断的实验前，请先停用监听器。
 
 <details>
 <summary>实验状态和扩展接口 — 点击展开</summary>

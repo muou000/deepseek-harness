@@ -1,18 +1,19 @@
 /** Build the linked desktop bundle, or emit a checked replacement to stdout. */
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { build } from 'vite'
+import { implementationArgs, resolveCommandCompiler } from '../../../../scripts/typescript-compiler.ts'
 
+const compiler = resolveCommandCompiler()
 const source = resolve(import.meta.dirname, '..')
 process.chdir(source)
 const target = resolve(source, '../../../.artifacts/dsh-autoresearch/dev')
-const require = createRequire(import.meta.url)
 const manifest = JSON.parse(readFileSync(resolve(source, 'package.json'), 'utf8'))
 mkdirSync(resolve(target, 'lib'), { recursive: true })
-execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', source, '--noEmit',
-  '--tsBuildInfoFile', resolve(target, 'check.tsbuildinfo')], { stdio: ['ignore', 2, 2] })
+execFileSync(process.execPath, implementationArgs(compiler, [
+  '-p', source, '--noEmit', '--tsBuildInfoFile', resolve(target, 'check.tsbuildinfo'),
+]), { stdio: ['ignore', 2, 2] })
 
 const result = await build({
   root: source, configFile: false, envFile: false, publicDir: false, logLevel: 'error',

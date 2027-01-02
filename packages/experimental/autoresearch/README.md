@@ -84,7 +84,7 @@ The project’s `.auto/config.json` can set `workingDir`, `maxIterations`, and `
 <a id="rsi-extension-seams"></a>
 ## Understand the implementation
 
-For desktop development in a trusted checkout with built dependencies, run `node packages/experimental/autoresearch/dev/build.mjs` from the repository root. Disable other Autoresearch copies and install the printed directory with `link:` in Plugins. The `autoresearch-watch` entry checks and builds `src` on startup and on edits. Changes to the output reload the service across the profile. A failed build preserves the running version. See `.artifacts/dsh-autoresearch/dev/status.json` for the latest result. Disable the watcher before switching to untrusted code or running an experiment that must not be interrupted.
+For desktop development in a trusted checkout with built dependencies, run `node packages/experimental/autoresearch/dev/build.mjs` from the repository root. Disable other Autoresearch copies and install the printed directory with `link:` in Plugins. The development build and `autoresearch-watch` check types with the repository’s selected TypeScript compiler. The watcher rebuilds on startup and when `src` changes. Changes to the output reload the service across the profile. A failed build preserves the running version. See `.artifacts/dsh-autoresearch/dev/status.json` for the latest result. Disable the watcher before switching to untrusted code or running an experiment that must not be interrupted.
 
 <details>
 <summary>Experiment state and extension points — click to expand</summary>
