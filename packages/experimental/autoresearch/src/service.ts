@@ -19,7 +19,7 @@ import { renderDashboard } from './dashboard.ts'
 import { AutoresearchError } from './error.ts'
 import { iterationCount, stopReason, unwrapMeasureCommand } from './experiment.ts'
 import { finalizeExperiments, finalizeFromFile } from './finalize.ts'
-import { createInPlaceGitIsolation, experimentFingerprint } from './git.ts'
+import { createInPlaceGitIsolation, currentBranch, experimentFingerprint } from './git.ts'
 import { assertFrozenFiles, checkInputs, decisionMetrics, freezeInputs, type Measurement } from './measurement.ts'
 import {
   appendLedgerEntry,
@@ -36,11 +36,12 @@ import {
   runBeforeHook,
 } from './runner.ts'
 import {
-  createNativeWorktree,
+  createNativeWorktreeIn,
   createWorktreeGitIsolation,
-  findPoolWorktree,
+  findPoolWorktreeIn,
   formatWorktreeRef,
   generateWorktreeName,
+  inspectCheckout,
   inspectWorktree,
   syncAutoScaffold,
   validateRelativePoolDirectory,
@@ -382,7 +383,7 @@ export class AutoresearchService extends Service {
     } = {},
   ): Promise<WorktreeSessionResult> {
     const currentCwd = this.resolveProjectDir(agent)
-    const info = inspectWorktree(currentCwd)
+    const info = inspectCheckout(currentCwd)
     if (info === null) {
       throw new AutoresearchError(
         'research directory is not a git repository; run git init there first',
@@ -393,12 +394,13 @@ export class AutoresearchService extends Service {
     const explicitName = options.name?.trim() ? options.name.trim() : undefined
     const explicitFrom = options.from?.trim() ? options.from.trim() : undefined
     if (info.isLinkedWorktree) {
-      if ((explicitName && explicitName !== info.branch) || explicitFrom) {
+      const branch = currentBranch(currentCwd)
+      if ((explicitName && explicitName !== branch) || explicitFrom) {
         throw new AutoresearchError('Exit the current worktree before selecting another one with /autoresearch worktree exit.', 'AUTORESEARCH_WORKTREE_REQUIRED')
       }
       return {
         path: info.path,
-        branch: info.branch,
+        branch,
         repositoryRoot: info.repositoryRoot,
         created: false,
         backend: 'existing',
@@ -455,7 +457,7 @@ export class AutoresearchService extends Service {
     }
 
     if (explicitName !== undefined && explicitFrom === undefined) {
-      const existing = findPoolWorktree(info.path, this.resolvedConfig.worktreeDirectory, name)
+      const existing = findPoolWorktreeIn(info, this.resolvedConfig.worktreeDirectory, name)
       if (existing !== null) {
         await this.ctx.workingDirectory.set(agent, existing.path, options.signal)
         const syncedFiles = syncAutoScaffold(sourceWorkCwd, existing.path, options.benchmarkFiles)
@@ -470,7 +472,7 @@ export class AutoresearchService extends Service {
       }
     }
 
-    const created = createNativeWorktree(info.path, {
+    const created = createNativeWorktreeIn(info, {
       poolDir: this.resolvedConfig.worktreeDirectory,
       name,
       from: explicitFrom,

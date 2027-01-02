@@ -138,17 +138,24 @@ export function listWorktrees(cwd: string): GitWorktreeEntry[] {
   return entries
 }
 
+type Checkout = Pick<WorktreeInfo, 'path' | 'repositoryRoot' | 'isLinkedWorktree'>
+
 /**
- * Inspect whether `cwd` is inside a main checkout or a linked Git worktree.
+ * Read checkout paths without resolving HEAD or the current branch.
  * @param cwd - directory to inspect.
- * @returns worktree snapshot, or `null` when `cwd` is not a Git repository.
+ * @returns checkout locations, or null outside Git.
  */
-export function inspectWorktree(cwd: string): WorktreeInfo | null {
-  if (!isGitRepo(cwd)) return null
-  const topLevel = normalizeCanonicalPath(git(cwd, ['rev-parse', '--show-toplevel']))
-  const gitDir = normalizeCanonicalPath(resolve(cwd, git(cwd, ['rev-parse', '--git-dir'])))
-  const commonDir = normalizeCanonicalPath(resolve(cwd, git(cwd, ['rev-parse', '--git-common-dir'])))
-  const linked = !sameCanonicalPath(gitDir, commonDir)
+export function inspectCheckout(cwd: string): Checkout | null {
+  const paths = gitProbe(cwd, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir'], 128)?.split(/\r?\n/)
+  if (!paths && !isGitRepo(cwd)) return null
+  // Git emits unescaped paths. Query separately for embedded newlines or to surface a bare repository error.
+  const [
+    root = git(cwd, ['rev-parse', '--show-toplevel']),
+    dir = git(cwd, ['rev-parse', '--git-dir']),
+    common = git(cwd, ['rev-parse', '--git-common-dir']),
+  ] = paths?.length === 3 ? paths : []
+  const topLevel = normalizeCanonicalPath(root)
+  const linked = !sameCanonicalPath(resolve(cwd, dir), resolve(cwd, common))
   let repositoryRoot = topLevel
   if (linked) {
     const primary = listWorktrees(cwd)[0]
@@ -157,14 +164,19 @@ export function inspectWorktree(cwd: string): WorktreeInfo | null {
     }
     repositoryRoot = primary.path
   }
+  return { path: topLevel, repositoryRoot, isLinkedWorktree: linked }
+}
+
+/**
+ * Inspect whether `cwd` is inside a main checkout or a linked Git worktree.
+ * @param cwd - directory to inspect.
+ * @returns worktree snapshot, or `null` when `cwd` is not a Git repository.
+ */
+export function inspectWorktree(cwd: string): WorktreeInfo | null {
+  const checkout = inspectCheckout(cwd)
+  if (!checkout) return null
   const commit = gitProbe(cwd, ['rev-parse', '--short=7', '--verify', '--quiet', 'HEAD'], 1) ?? ''
-  return {
-    path: topLevel,
-    repositoryRoot,
-    isLinkedWorktree: linked,
-    branch: currentBranch(cwd),
-    commit,
-  }
+  return { ...checkout, branch: currentBranch(cwd), commit }
 }
 
 /**
@@ -268,8 +280,18 @@ export function findPoolWorktree(
   poolDir: string,
   name: string,
 ): { path: string; branch: string; repositoryRoot: string } | null {
-  const info = inspectWorktree(repoCwd)
-  if (info === null) return null
+  const info = inspectCheckout(repoCwd)
+  return info && findPoolWorktreeIn(info, poolDir, name)
+}
+
+/**
+ * Find a named worktree using the checkout inspected for this operation.
+ * @param info - source checkout paths.
+ * @param poolDir - relative pool directory.
+ * @param name - worktree name.
+ * @returns registered worktree or null.
+ */
+export function findPoolWorktreeIn(info: Checkout, poolDir: string, name: string): ReturnType<typeof findPoolWorktree> {
   const validatedPool = validateRelativePoolDirectory(poolDir)
   const validatedName = validateWorktreeName(name, info.path)
   const target = normalizeCanonicalPath(join(info.repositoryRoot, validatedPool, validatedName))
@@ -298,13 +320,26 @@ export function createNativeWorktree(
   repoCwd: string,
   options: { poolDir: string; name: string; from?: string | undefined },
 ): { path: string; branch: string; baseCommit: string; repositoryRoot: string } {
-  const info = inspectWorktree(repoCwd)
+  const info = inspectCheckout(repoCwd)
   if (info === null) {
     throw new AutoresearchError(
       'research directory is not a git repository; run git init there first',
       'AUTORESEARCH_NOT_GIT_REPO',
     )
   }
+  return createNativeWorktreeIn(info, options)
+}
+
+/**
+ * Create a linked checkout using paths inspected for this operation.
+ * @param info - source checkout paths.
+ * @param options - pool, branch name and optional base revision.
+ * @returns created worktree and base commit.
+ */
+export function createNativeWorktreeIn(
+  info: Checkout,
+  options: Parameters<typeof createNativeWorktree>[1],
+): ReturnType<typeof createNativeWorktree> {
   const poolDir = validateRelativePoolDirectory(options.poolDir)
   const name = validateWorktreeName(options.name, info.path)
   const from = options.from?.trim() || 'HEAD'

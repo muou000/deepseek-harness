@@ -9,10 +9,16 @@ import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SkillProvider } from '@deepseek-ai/dsh-skill'
 import type { PreToolDecision, ToolDefinition, ToolExecution, ToolGuard } from '@deepseek-ai/dsh-tools'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../src/api.ts'
 import * as autoresearch from '../src/index.ts'
 import type { AutoresearchEvaluator, AutoresearchWorkspaceIsolation, LedgerRun } from '../src/types.ts'
+
+vi.mock(import('node:child_process'), async (importOriginal) => {
+  const childProcess = { ...await importOriginal() }
+  vi.spyOn(childProcess, 'execFileSync')
+  return childProcess
+})
 
 const dirs: string[] = []
 function createRepo(): string {
@@ -342,19 +348,53 @@ describe('autoresearch Cordis plugin', () => {
     }
   }, 30_000)
 
-  it('auto-creates a worktree on fresh /autoresearch <goal>', async () => {
+  it('queues setup outside Git but reports an invalid worktree without queuing another turn', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-ar-setup-'))
+    dirs.push(dir)
+    const { ctx, commands, setCwd } = createHarness(dir)
+    const { agent, followed } = fakeAgent(ctx, dir)
+    const scope = ctx.use(autoresearch)
+    try {
+      await scope
+      const command = commands.get('autoresearch')!
+      await command.handler({ agent, rawInput: 'optimize json' })
+      expect(followed[0]).toContain('init_experiment')
+      setCwd(createRepo())
+      const result = await command.handler({ agent, rawInput: '--worktree ../invalid optimize json' }) as { kind: string; text: string }
+      expect(result.kind).toBe('error')
+      expect(result.text).toContain('AUTORESEARCH_INVALID_ARGS')
+      expect(followed).toHaveLength(1)
+    } finally {
+      await scope.dispose()
+    }
+  }, 15_000)
+
+  it('bounds Git launches before queuing setup and resume in the selected worktree', async () => {
     const repo = createRepo()
     const { ctx, commands, getCwd } = createHarness(repo)
     const { agent, followed } = fakeAgent(ctx, repo)
     const scope = ctx.use(autoresearch)
     try {
       await scope
-      const start = await commands.get('autoresearch')!.handler({ agent, rawInput: 'optimize json' }) as { kind: string; text: string }
+      const command = commands.get('autoresearch')!
+      const launches = vi.mocked(execFileSync).mockClear()
+      const start = await command.handler({ agent, rawInput: 'optimize json' }) as { kind: string; text: string }
       expect(start.kind).toBe('success')
       expect(start.text).toContain('Worktree:')
+      expect(launches).toHaveBeenCalledWith('git', expect.any(Array), expect.any(Object))
+      expect(launches.mock.calls.length).toBeLessThanOrEqual(5)
       expect(api.isLinkedWorktree(getCwd())).toBe(true)
       expect(existsSync(join(getCwd(), '.auto', 'measure.mjs'))).toBe(true)
       expect(followed[0]).toContain('Worktree:')
+
+      const linked = getCwd()
+      ctx.autoresearch.initExperiment(linked, { metricName: 'time_ms' })
+      launches.mockClear()
+      await command.handler({ agent, rawInput: '' })
+      expect(launches.mock.calls.length).toBeLessThanOrEqual(3)
+      expect(followed[1]).toContain(`Worktree: linked (${linked})`)
+      expect(followed[1]).toContain('Metric: time_ms')
+      expect(getCwd()).toBe(linked)
     } finally {
       await scope.dispose()
     }

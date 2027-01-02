@@ -93,7 +93,7 @@ Import experiment helpers such as `readLedger` and `parseMetricLines` from `@muo
 
 `getState` rebuilds segment state from the [ledger](src/ledger.ts). The [service](src/service.ts) checks the branch, revision, and frozen inputs against the segment and ties the latest [measurement](src/measurement.ts) to the current candidate. An unlogged result is held in memory: measure again after a service restart.
 
-`registerEvaluator` supplies an `AutoresearchEvaluator` for measurements. `registerIsolation` supplies an `AutoresearchWorkspaceIsolation` for inspection, commits, and rollbacks. Disposing a registration restores the previous provider with the same `id`, if any. Worktree operations prefer `ctx.worktrees` when available and otherwise use native Git.
+`registerEvaluator` supplies an `AutoresearchEvaluator` for measurements. `registerIsolation` supplies an `AutoresearchWorkspaceIsolation` for inspection, commits, and rollbacks. Disposing a registration restores the previous provider with the same `id`, if any. Worktree operations prefer `ctx.worktrees` when available and otherwise use native Git. `/autoresearch` reuses checkout paths only within a single command. A new worktree must finish checking out files and copying missing `.auto/` inputs before the command queues the model turn.
 
 </details>
 

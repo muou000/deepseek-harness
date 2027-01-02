@@ -93,7 +93,7 @@ kind: "package-reference"
 
 `getState` 从[实验记录](src/ledger.ts)重建阶段状态。[服务](src/service.ts)核对分支、版本和固定输入是否与当前阶段一致，并将最新的[测量结果](src/measurement.ts)与本次改动关联。未记账的结果仅保存在内存中，服务重启后需要重新测量。
 
-用 `registerEvaluator` 注册负责测量的 `AutoresearchEvaluator`，用 `registerIsolation` 注册负责检查检出目录、提交和回滚的 `AutoresearchWorkspaceIsolation`。注销后会恢复此前具有相同 `id` 的提供方（如有）。worktree 操作优先使用 `ctx.worktrees`，未挂载时使用原生 Git。
+用 `registerEvaluator` 注册负责测量的 `AutoresearchEvaluator`，用 `registerIsolation` 注册负责检查检出目录、提交和回滚的 `AutoresearchWorkspaceIsolation`。注销后会恢复此前具有相同 `id` 的提供方（如有）。worktree 操作优先使用 `ctx.worktrees`，未挂载时使用原生 Git。 `/autoresearch` 只在单次命令内复用检出路径。新建 worktree 时，命令会等文件检出并补齐缺少的 `.auto/` 输入后，再将模型任务加入队列。
 
 </details>
 
