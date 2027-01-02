@@ -162,9 +162,10 @@ describe('autoresearch Cordis plugin', () => {
     const repo = createRepo()
     const { ctx, tools, guards, commands, skillProviders, getCwd, setCwd } = createHarness(repo)
     const { agent, steered } = fakeAgent(ctx, repo)
-    const scope = await ctx.use(autoresearch, { maxIterations: 10, maxAutoContinuations: 2 })
+    const scope = ctx.use(autoresearch, { maxIterations: 10, maxAutoContinuations: 2 })
 
     try {
+      await scope
       expect([...tools.keys()].sort()).toEqual([...api.AUTORESEARCH_TOOL_NAMES].sort())
       expect(commands.has('autoresearch')).toBe(true)
       const skillEntries = (await Promise.all(skillProviders.map(p => p.list({})))).flat()
@@ -310,8 +311,9 @@ describe('autoresearch Cordis plugin', () => {
     const repo = createRepo()
     const { ctx, tools, commands, getCwd } = createHarness(repo)
     const { agent, followed } = fakeAgent(ctx, repo)
-    const scope = await ctx.use(autoresearch)
+    const scope = ctx.use(autoresearch)
     try {
+      await scope
       const start = await commands.get('autoresearch')!.handler({ agent, rawInput: '--in-place speed up factor' }) as { kind: string }
       expect(start.kind).toBe('success')
       expect(api.sameCanonicalPath(getCwd(), repo)).toBe(true)
@@ -344,8 +346,9 @@ describe('autoresearch Cordis plugin', () => {
     const repo = createRepo()
     const { ctx, commands, getCwd } = createHarness(repo)
     const { agent, followed } = fakeAgent(ctx, repo)
-    const scope = await ctx.use(autoresearch)
+    const scope = ctx.use(autoresearch)
     try {
+      await scope
       const start = await commands.get('autoresearch')!.handler({ agent, rawInput: 'optimize json' }) as { kind: string; text: string }
       expect(start.kind).toBe('success')
       expect(start.text).toContain('Worktree:')
@@ -383,8 +386,9 @@ describe('autoresearch Cordis plugin', () => {
 
     const { ctx, setCwd, getCwd } = createHarness(repo, mockWorktrees)
     const { agent } = fakeAgent(ctx, repo)
-    const scope = await ctx.use(autoresearch)
+    const scope = ctx.use(autoresearch)
     try {
+      await scope
       expect(ctx.autoresearch.hasWorktreeRuntime()).toBe(true)
 
       // WORKTREE_NOT_FOUND on enter falls through to create.
@@ -414,8 +418,9 @@ describe('autoresearch Cordis plugin', () => {
     const repo = createRepo()
     const { ctx, guards, commands } = createHarness(repo)
     const { agent, followed } = fakeAgent(ctx, repo)
-    const scope = await ctx.use(autoresearch, { autoContinue: true, maxIterations: 1 })
+    const scope = ctx.use(autoresearch, { autoContinue: true, maxIterations: 1 })
     try {
+      await scope
       const helper = '.auto/samples.json'
       const locked = () => guards.some(g => g({ agent, name: 'write', arguments: { file_path: helper } } as ToolExecution) !== undefined)
       api.appendLedgerEntry(repo, { type: 'config', segment: 1, name: 'legacy', metricName: 'score', direction: 'higher' })
@@ -447,8 +452,9 @@ describe('autoresearch Cordis plugin', () => {
   it('binds decisions to one session and candidate and allows discarding a measured gain', async () => {
     const repo = createRepo()
     const { ctx } = createHarness(repo)
-    const scope = await ctx.use(autoresearch)
+    const scope = ctx.use(autoresearch)
     try {
+      await scope
       const service = ctx.autoresearch
       const input = { metricName: 'time_ms', isolationMode: 'in-place' as const }
       const factor = join(repo, 'factor.txt')
@@ -485,8 +491,9 @@ describe('autoresearch Cordis plugin', () => {
   it('allows a new candidate directly after a crash and detects an external commit', async () => {
     const repo = createRepo()
     const { ctx } = createHarness(repo)
-    const scope = await ctx.use(autoresearch)
+    const scope = ctx.use(autoresearch)
     try {
+      await scope
       const service = ctx.autoresearch
       service.initExperiment(repo, { metricName: 'time_ms', isolationMode: 'in-place' })
       await service.runExperiment(repo, {})
@@ -510,8 +517,9 @@ describe('autoresearch Cordis plugin', () => {
     const repo = createRepo()
     const { ctx } = createHarness(repo)
     const { agent, steered } = fakeAgent(ctx, repo)
-    const scope = await ctx.use(autoresearch, { autoContinue: true })
+    const scope = ctx.use(autoresearch, { autoContinue: true })
     try {
+      await scope
       api.appendLedgerEntry(repo, { type: 'config', segment: 1, name: 'demo', metricName: 'score', direction: 'higher' })
       api.appendLedgerEntry(repo, { type: 'run', run: 1, segment: 1, status: 'noop', metric: 1, agentSessionId: agent.id })
       const signal = new AbortController().signal
@@ -542,8 +550,9 @@ describe('autoresearch Cordis plugin', () => {
   it('supports registering custom RSI evaluator and isolation providers and restores overridden built-ins', async () => {
     const repo = createRepo()
     const { ctx } = createHarness(repo)
-    const scope = await ctx.use(autoresearch)
+    const scope = ctx.use(autoresearch)
     try {
+      await scope
       const builtInWorktree = ctx.autoresearch.getIsolation('worktree')
       const customEval: AutoresearchEvaluator = {
         id: 'mock-dsh-eval',
